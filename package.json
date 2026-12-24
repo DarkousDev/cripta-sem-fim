@@ -1,0 +1,27 @@
+{
+  "name": "cripta-sem-fim",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Cripta sem Fim — jogo de sobrevivência 3D",
+  "author": "Cripta sem Fim",
+  "main": "main.cjs",
+  "scripts": {
+    "prepare-game": "node scripts/prepare.cjs",
+    "start": "npm run prepare-game && electron .",
+    "build": "npm run prepare-game && electron-builder --win nsis --x64 --publish never",
+    "test": "node --test scripts/update.test.cjs"
+  },
+  "devDependencies": {
+    "electron": "^40.0.0",
+    "electron-builder": "^26.0.12",
+    "three": "0.128.0"
+  },
+  "build": {
+    "appId": "br.criptasemfim.desktop",
+    "productName": "Cripta sem Fim",
+    "artifactName": "Cripta-sem-Fim-Setup-${version}.${ext}",
+    "files": ["main.cjs", "update.cjs", "loading.html", "game/**/*", "release.json"],
+    "win": {"target": ["nsis"]},
+    "nsis": {"oneClick": false, "allowToChangeInstallationDirectory": true, "createDesktopShortcut": true, "createStartMenuShortcut": true}
+  }
+}

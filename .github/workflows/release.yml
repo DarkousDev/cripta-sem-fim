@@ -1,0 +1,33 @@
+name: Compilar e publicar jogo
+on:
+  push:
+    branches: [main]
+    paths: ['game/**', 'main.cjs', 'update.cjs', 'scripts/**', 'package.json', 'loading.html', '.github/workflows/release.yml']
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: cripta-release
+  cancel-in-progress: false
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm install --no-audit --no-fund
+      - run: npm test
+      - run: npm run build
+      - name: Publicar atualização e instalador
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          Copy-Item game/index.html game.html
+          Copy-Item release.json manifest.json
+          $setup = Get-ChildItem dist/Cripta-sem-Fim-Setup-*.exe | Select-Object -First 1
+          if (-not $setup) { throw "Instalador não encontrado" }
+          gh release create "game-$env:GITHUB_RUN_NUMBER" game.html manifest.json $setup.FullName --title "Cripta sem Fim — versão $env:GITHUB_RUN_NUMBER" --notes "Atualização do jogo. Instale o Setup apenas na primeira vez." --latest
+          if ($LASTEXITCODE -ne 0) { throw "Falha ao publicar release" }
