@@ -1,7 +1,20 @@
-const {app,BrowserWindow,Menu,shell}=require('electron');
+const {app,BrowserWindow,Menu,shell,protocol}=require('electron');
 const path=require('node:path');
 const fs=require('node:fs');
-const {checkUpdate}=require('./update.cjs');
+const {checkUpdate,validPath,fileAt}=require('./update.cjs');
+protocol.registerSchemesAsPrivileged([{scheme:'cripta',privileges:{standard:true,secure:true,supportFetchAPI:true,codeCache:true}}]);
+const types={'.html':'text/html; charset=utf-8','.js':'application/javascript','.mjs':'application/javascript','.css':'text/css','.json':'application/json','.glb':'model/gltf-binary','.gltf':'model/gltf+json','.png':'image/png','.jpg':'image/jpeg','.jpeg':'image/jpeg','.webp':'image/webp','.svg':'image/svg+xml','.ktx2':'image/ktx2','.txt':'text/plain','.woff2':'font/woff2','.ogg':'audio/ogg','.mp3':'audio/mpeg','.wav':'audio/wav'};
+function serveGame(result) {
+ const allowed=new Set(result.meta.files.map(f=>f.path));
+ protocol.handle('cripta',async req=>{
+  try{
+   const u=new URL(req.url),name=decodeURIComponent(u.pathname.slice(1));
+   if(u.hostname!=='game'||u.port||u.username||u.password||!['GET','HEAD'].includes(req.method)||!validPath(name)||!allowed.has(name))return new Response(null,{status:404});
+   const data=req.method==='HEAD'?null:await fs.promises.readFile(fileAt(result.dir,name));
+   return new Response(data,{headers:{'Content-Type':types[path.extname(name).toLowerCase()]||'application/octet-stream','Cache-Control':'no-store','X-Content-Type-Options':'nosniff'}});
+  }catch{return new Response(null,{status:404});}
+ });
+}
 const gotLock=app.requestSingleInstanceLock();
 if(!gotLock)app.quit();
 let win;
@@ -11,7 +24,6 @@ app.whenReady().then(async()=>{
  Menu.setApplicationMenu(null);
  const root=app.getAppPath();
  const base=JSON.parse(fs.readFileSync(path.join(root,'release.json'),'utf8'));
- const bundled=path.join(root,'game','index.html');
  win=new BrowserWindow({width:1280,height:800,minWidth:640,minHeight:480,backgroundColor:'#10171c',title:'Cripta sem Fim',webPreferences:{nodeIntegration:false,contextIsolation:true,sandbox:true,webSecurity:true}});
  win.webContents.setWindowOpenHandler(({url})=>{
   try{const u=new URL(url);if(u.protocol==='https:'&&['sketchfab.com','creativecommons.org','threejs.org'].includes(u.hostname))void shell.openExternal(url);}catch{}
@@ -20,7 +32,8 @@ app.whenReady().then(async()=>{
  win.webContents.on('will-navigate',e=>e.preventDefault());
  win.webContents.session.setPermissionRequestHandler((_wc,_permission,callback)=>callback(false));
  await win.loadFile(path.join(root,'loading.html'));
- const result=await checkUpdate({cache:path.join(app.getPath('userData'),'game-updates'),bundled,base,onStatus:status=>{if(!win.isDestroyed())win.setTitle('Cripta sem Fim — '+status);}});
- if(!win.isDestroyed()){await win.loadFile(result.file);win.setTitle('Cripta sem Fim — versão '+result.meta.version);}
+ const result=await checkUpdate({cache:path.join(app.getPath('userData'),'game-updates-v2'),bundled:path.join(root,'game'),base,onStatus:status=>{if(!win.isDestroyed())win.setTitle('Cripta sem Fim — '+status);}});
+ serveGame(result);
+ if(!win.isDestroyed()){await win.loadURL('cripta://game/index.html');win.setTitle('Cripta sem Fim — versão '+result.meta.version);}
 }).catch(err=>{console.error(err);app.quit();});
 app.on('window-all-closed',()=>app.quit());

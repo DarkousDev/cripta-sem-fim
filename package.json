@@ -1,6 +1,6 @@
 {
   "name": "cripta-sem-fim",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "private": true,
   "description": "Cripta sem Fim — jogo de sobrevivência 3D",
   "author": "Cripta sem Fim",
@@ -20,8 +20,23 @@
     "appId": "br.criptasemfim.desktop",
     "productName": "Cripta sem Fim",
     "artifactName": "Cripta-sem-Fim-Setup-${version}.${ext}",
-    "files": ["main.cjs", "update.cjs", "loading.html", "game/**/*", "release.json"],
-    "win": {"target": ["nsis"]},
-    "nsis": {"oneClick": false, "allowToChangeInstallationDirectory": true, "createDesktopShortcut": true, "createStartMenuShortcut": true}
+    "files": [
+      "main.cjs",
+      "update.cjs",
+      "loading.html",
+      "game/**/*",
+      "release.json"
+    ],
+    "win": {
+      "target": [
+        "nsis"
+      ]
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true
+    }
   }
 }

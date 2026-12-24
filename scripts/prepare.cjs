@@ -1,11 +1,27 @@
 const fs = require('node:fs');
 const path = require('node:path');
-const crypto = require('node:crypto');
-const root = path.resolve(__dirname, '..');
-const out = path.join(root, 'game', 'vendor');
+const {sha,validMeta,assetName}=require('../update.cjs');
+const root = path.resolve(__dirname, '..'), game=path.join(root,'game'), out=path.join(game,'vendor');
 fs.mkdirSync(out, {recursive:true});
 for (const [src,dest] of [['build/three.min.js','three.min.js'],['examples/js/loaders/GLTFLoader.js','GLTFLoader.js'],['LICENSE','THREE-LICENSE.txt']])
-  fs.copyFileSync(path.join(root,'node_modules','three',src),path.join(out,dest));
-const game = fs.readFileSync(path.join(root,'game','index.html'));
-const meta = {repository:process.env.GITHUB_REPOSITORY||'', version:Number(process.env.GITHUB_RUN_NUMBER||0),sha256:crypto.createHash('sha256').update(game).digest('hex')};
-fs.writeFileSync(path.join(root,'release.json'),JSON.stringify(meta,null,2)+'\n');
+ fs.copyFileSync(path.join(root,'node_modules','three',src),path.join(out,dest));
+const releaseDir=path.join(root,'release-assets');
+fs.rmSync(releaseDir,{recursive:true,force:true});fs.mkdirSync(releaseDir);
+const files=[];
+function walk(dir,prefix=''){
+ for(const item of fs.readdirSync(dir,{withFileTypes:true}).sort((a,b)=>a.name.localeCompare(b.name))){
+  const name=prefix+item.name;if(item.name.startsWith('.')||item.name.toLowerCase()==='readme.md')continue;
+  const local=path.join(dir,item.name);
+  if(item.isDirectory()){walk(local,name+'/');continue;}
+  if(!item.isFile())throw new Error('Arquivo não suportado: '+name);
+  const bytes=fs.readFileSync(local),hash=sha(bytes);
+  files.push({path:name,sha256:hash,size:bytes.length});fs.writeFileSync(path.join(releaseDir,assetName(hash)),bytes);
+ }
+}
+walk(game);
+const preview=process.env.CRIPTA_PREVIEW==='1';
+const meta={schema:2,repository:preview?'':process.env.GITHUB_REPOSITORY||'',version:preview?0:Number(process.env.GITHUB_RUN_NUMBER||0),files};
+if(!validMeta(meta))throw new Error('Manifesto inválido');
+const json=JSON.stringify(meta,null,2)+'\n';
+fs.writeFileSync(path.join(root,'release.json'),json);
+fs.writeFileSync(path.join(releaseDir,'manifest-v2.json'),json);
