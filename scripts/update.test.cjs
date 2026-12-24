@@ -69,3 +69,58 @@ test('modelos externos conservam GLB válido e HTML usa os arquivos externos',as
  const config=JSON.parse(await fs.readFile(path.join(root,'assets/characters/shinobi/character.json'),'utf8'));
  assert.ok(config && Object.hasOwn(config,'model'));
 });
+
+test('DEV aplica somente pushes aprovados de develop, baixa só arquivos alterados e não consulta releases',async()=>{
+ const {channelOf,gitSha,findDevRun}=require('../update.cjs');
+ const temp=await fs.mkdtemp(path.join(os.tmpdir(),'cripta-dev-'));
+ try{
+  const bundled=path.join(temp,'base'),cache=path.join(temp,'cache');
+  const files={'index.html':'base','assets/model.glb':'model','assets/obsolete.bin':'old','vendor/three.min.js':'vendor'};
+  for(const [name,data] of Object.entries(files)){const p=path.join(bundled,name);await fs.mkdir(path.dirname(p),{recursive:true});await fs.writeFile(p,data)}
+  const base={...manifest(3,files),channel:'dev'};
+  base.files.forEach(f=>f.gitSha=gitSha(Buffer.from(files[f.path])));
+  assert.equal(channelOf(manifest(1,files)),'stable');assert.equal(validMeta({...base,channel:'unknown'}),false);
+  const commit='a'.repeat(40),treeSha='b'.repeat(40);
+  const good={head_branch:'develop',event:'push',status:'completed',conclusion:'success',head_sha:commit,run_number:5,head_repository:{full_name:repo}};
+  const rows=[{...good,run_number:99,head_branch:'main'},{...good,run_number:98,event:'pull_request'},{...good,run_number:97,conclusion:'failure'},{...good,run_number:96,status:'in_progress'},{...good,run_number:95,head_repository:{full_name:'wrong/repo'}},{...good,run_number:4},good];
+  const next={'index.html':'new dev','assets/model.glb':'model','assets/run.glb':'animation'};
+  const requests=[];
+  function mock(contents,runs=rows,bad=false){
+   return async url=>{
+    requests.push(url);
+    if(url.includes('/actions/workflows/validate-develop.yml/runs?'))return response(url,JSON.stringify({workflow_runs:runs}));
+    if(url.includes('/git/commits/'))return response(url,JSON.stringify({sha:commit,tree:{sha:treeSha}}));
+    if(url.includes('/git/trees/'))return response(url,JSON.stringify({sha:treeSha,truncated:false,tree:Object.entries(contents).map(([p,v])=>({path:'game/'+p,mode:'100644',type:'blob',size:Buffer.byteLength(v),sha:gitSha(Buffer.from(v))})).concat([{path:'AGENTS.md',type:'blob',mode:'100644',sha:commit,size:2},{path:'game/vendor/three.min.js',type:'blob',mode:'100644',sha:commit,size:2}])}));
+    const prefix='https://raw.githubusercontent.com/'+repo+'/'+commit+'/game/';
+    assert.ok(url.startsWith(prefix),url);
+    return response(url,bad?'bad':contents[url.slice(prefix.length)]);
+   }
+  }
+  const opts={cache,bundled,base};
+  const installed=await checkUpdate({...opts,fetcher:mock(next)});
+  assert.equal(installed.meta.channel,'dev');assert.equal(installed.meta.version,5);
+  assert.equal(installed.meta.commit,commit);
+  assert.ok(requests[0].includes('branch=develop&event=push&status=success'));
+  assert.deepEqual(requests.filter(u=>u.startsWith('https://raw.')).map(u=>u.split('/game/').at(-1)),['index.html','assets/run.glb']);
+  assert.ok(!requests.some(r=>r.includes('/releases/')));
+  assert.equal(await fs.readFile(path.join(installed.dir,'vendor/three.min.js'),'utf8'),'vendor');
+  await assert.rejects(fs.stat(path.join(installed.dir,'assets/obsolete.bin')));
+  assert.equal((await currentGame(cache,bundled,manifest(1,files))).dir,bundled);
+  const newer=[{...good,run_number:6}],later={...next,'assets/run.glb':'new animation'};
+  assert.equal((await checkUpdate({...opts,fetcher:mock(later,newer,true)})).meta.version,5);
+  assert.equal((await checkUpdate({...opts,fetcher:async()=>{throw Error('offline')}})).meta.version,5);
+  assert.equal((await checkUpdate({...opts,fetcher:mock(later,newer)})).meta.version,6);
+  const unsafe={...later,'../bad.js':'x'};
+  assert.equal((await checkUpdate({...opts,fetcher:mock(unsafe,[{...good,run_number:7}])})).meta.version,6);
+  assert.equal((await findDevRun(base,mock(next))).run_number,5);
+  const prodRequests=[];
+  const prod=await checkUpdate({cache:path.join(temp,'prod'),bundled,base:manifest(1,files),fetcher:async url=>{prodRequests.push(url);return response(url,JSON.stringify({tag_name:'dev-100',prerelease:true}))}});
+  assert.equal(prod.meta.version,1);assert.equal(prodRequests.length,1);assert.ok(prodRequests[0].endsWith('/releases/latest'));
+ }finally{await fs.rm(temp,{recursive:true,force:true})}
+});
+test('instalador DEV usa ID, nome, artefato, atalho e diretório separados da edição estável',()=>{
+ const {devConfig}=require('./build-dev.cjs'),{build:stable}=require('../package.json'),dev=devConfig();
+ assert.notEqual(dev.appId,stable.appId);assert.notEqual(dev.productName,stable.productName);
+ assert.match(dev.artifactName,/DEV/);assert.equal(dev.directories.output,'dist-dev');
+ assert.equal(dev.nsis.shortcutName,'Cripta sem Fim DEV');assert.equal(stable.appId,'br.criptasemfim.desktop');
+});
