@@ -2,62 +2,94 @@ const test=require('node:test');
 const assert=require('node:assert/strict');
 const THREE=require('three');
 const Cave=require('../game/terrain.js');
-test('caverna quadrada, seis mesas, sementes reproduzíveis e centro livre',()=>{
+const flatPoint=(t,s)=>{for(let z=s.z0+100;z<s.z1-100;z+=80)for(let x=s.x0+100;x<s.x1-100;x+=80)if(!t.rampAt(x,z)&&t.canStand(x,z,40))return {x,y:z};throw Error('Setor sem piso plano')};
+test('seis setores grandes e planos, quatro alturas e sementes reproduzíveis',()=>{
  const a=Cave.generate(44),b=Cave.generate(44),c=Cave.generate(45);
- assert.equal(a.mesas.length,6);
- assert.deepEqual(a.heights,b.heights);assert.notDeepEqual(a.heights,c.heights);
+ assert.equal(a.sectors.length,6);assert.equal(a.ramps.length,7);
+ assert.deepEqual(a.sectors,b.sectors);assert.notDeepEqual(a.sectors,c.sectors);
+ assert.deepEqual([...new Set(a.sectors.map(s=>s.tier))].sort(),[0,2,4,6]);
  assert.equal(a.at(0,0),0);assert.equal(a.at(70,20),0);
  assert.equal(a.inside(1800,1800),true);assert.equal(a.inside(1801,0),false);
  assert.equal(a.bound(2100,18),1782);assert.equal(a.bound(-2100,18),-1782);
- for(const m of a.mesas){assert.ok(a.at(m.x,m.z)>100);assert.ok(a.inside(m.x,m.z,350))}
+ for(const s of a.sectors){
+  assert.ok(s.x1-s.x0>=1300&&s.z1-s.z0>=900);
+  const p=flatPoint(a,s);assert.equal(a.at(p.x,p.y),s.height);
+  assert.equal(a.slope(p.x,p.y),0);
+ }
 });
-test('todas as áreas elevadas têm rampas caminháveis, sem degraus ou paredes internas',()=>{
- for(let seed=0;seed<12;seed++){
-  const t=Cave.generate(seed),n=Cave.SEGMENTS+1;
-  for(let j=0;j<n-1;j++)for(let i=0;i<n-1;i++){
-   const k=j*n+i,a=t.heights[k],b=t.heights[k+1],c=t.heights[k+n],d=t.heights[k+n+1];
-   assert.ok(Math.hypot(a-b,a-c)/Cave.STEP<.85,'rampa íngreme');
-   assert.ok(Math.hypot(d-b,d-c)/Cave.STEP<.85,'rampa íngreme');
+test('todas as áreas são alcançáveis em várias sementes; rampas têm largura e inclinação transitáveis',()=>{
+ for(let seed=0;seed<30;seed++){
+  const t=Cave.generate(seed),n=t.navigation(),flow=t.flowTo(0,0);
+  assert.equal(flow.visited,n.valid.reduce((sum,v)=>sum+v,0),'malha de navegação desconectada: '+seed);
+  for(const s of t.sectors){
+   const p=flatPoint(t,s),k=t.nearestNode(p.x,p.y,32);assert.ok(k>=0&&flow.next[k]>=0,'setor inacessível');
+   assert.ok(t.ramps.some(r=>r.to===s.id||r.from===s.id));
   }
-  for(const m of t.mesas){
-   let climbed=false;const dir=Math.atan2(m.z,m.x);
-   for(let d=0;d<600;d+=20){const h=t.at(m.x-Math.cos(dir)*d,m.z-Math.sin(dir)*d);if(h<m.height*.45)climbed=true}
-   assert.ok(climbed,'lado voltado ao centro precisa dar acesso à mesa');
+  for(const r of t.ramps){
+   assert.ok(r.width>=300&&r.rise/r.length<.5);
+   assert.equal(t.at(r.entry.x,r.entry.y),r.low);
+   assert.equal(t.at(r.exit.x,r.exit.y),r.high);
+   assert.ok(t.clearPath(r.entry.x,r.entry.y,r.exit.x,r.exit.y,32),'subida bloqueada');
+   assert.ok(t.clearPath(r.exit.x,r.exit.y,r.entry.x,r.entry.y,32),'descida bloqueada');
+   const mid=r.foot+r.dir*r.length*.5,h=t.at(r.axis==='x'?mid:r.center,r.axis==='x'?r.center:mid);
+   assert.ok(Math.abs(h-(r.low+r.rise*.5))<1e-7);
+   // Fora da abertura existe um desnível vertical real, não uma colina.
+   const side=r.center+r.width/2+45,ax=r.axis==='x'?r.edge-r.dir*20:side,az=r.axis==='x'?side:r.edge-r.dir*20,bx=r.axis==='x'?r.edge+r.dir*20:side,bz=r.axis==='x'?side:r.edge+r.dir*20;
+   assert.ok(!t.clearPath(ax,az,bx,bz,0),'desnível aceita passagem direta');
   }
  }
 });
-test('malha de Three.js coincide com altura física e paredes ficam apenas nos limites',()=>{
+test('movimento impede subir pela face lateral, inclusive durante pulo, e permite percorrer rampas',()=>{
+ const t=Cave.generate(2026),r=t.ramps.find(r=>r.rise>=110);
+ const p={...r.entry};const a=Math.atan2(r.exit.y-p.y,r.exit.x-p.x);
+ for(let i=0;i<300&&Math.hypot(r.exit.x-p.x,r.exit.y-p.y)>1;i++){const d=Math.min(5,Math.hypot(r.exit.x-p.x,r.exit.y-p.y));t.walk(p,Math.cos(a)*d,Math.sin(a)*d,18,true)}
+ assert.ok(Math.hypot(r.exit.x-p.x,r.exit.y-p.y)<2);assert.equal(t.at(p.x,p.y),r.high);
+ const s=r.center+r.width/2+60,x=r.axis==='x'?r.edge-r.dir*50:s,y=r.axis==='x'?s:r.edge-r.dir*50;
+ const actor={x,y};
+ for(let i=0;i<30;i++)t.walk(actor,r.axis==='x'?r.dir*5:0,r.axis==='z'?r.dir*5:0,18,false);
+ assert.equal(t.at(actor.x,actor.y),r.low);
+});
+test('inimigos usam rampas e alcançam o jogador em outro setor',()=>{
+ for(const seed of [4,44,2026]){
+  const t=Cave.generate(seed),highest=t.sectors.find(r=>r.tier===6),goal=flatPoint(t,highest);
+  const actor={x:0,y:0};
+  for(let i=0;i<2000&&Math.hypot(goal.x-actor.x,goal.y-actor.y)>25;i++){
+   const dest=t.route(actor,goal,32),d=Math.min(8,Math.hypot(dest.x-actor.x,dest.y-actor.y)),a=Math.atan2(dest.y-actor.y,dest.x-actor.x);
+   t.walk(actor,Math.cos(a)*d,Math.sin(a)*d,32,true);
+  }
+  assert.ok(Math.hypot(goal.x-actor.x,goal.y-actor.y)<25,'inimigo preso: '+seed);assert.equal(t.at(actor.x,actor.y),highest.height);
+ }
+});
+test('malha de Three.js coincide com os planos e rampas; paredes externas só na borda',()=>{
  const t=Cave.generate(2026),v=Cave.visual(THREE,t,new THREE.Texture()),random=Cave.rng(739);
  assert.equal(v.children.length,2);
- const [floor,wall]=v.children;floor.updateMatrixWorld(true);
- const ray=new THREE.Raycaster();
- for(let i=0;i<40;i++){
+ const [floor,wall]=v.children;floor.updateMatrixWorld(true);const ray=new THREE.Raycaster();
+ for(let i=0;i<150;i++){
   const x=(random()*2-1)*1795,z=(random()*2-1)*1795;
-  ray.set(new THREE.Vector3(x,500,z),new THREE.Vector3(0,-1,0));
-  const hit=ray.intersectObject(floor)[0];
+  ray.set(new THREE.Vector3(x,650,z),new THREE.Vector3(0,-1,0));const hit=ray.intersectObject(floor)[0];
   assert.ok(hit);assert.ok(Math.abs(hit.point.y-t.at(x,z))<.001);
  }
- const pos=wall.geometry.attributes.position;
- for(let i=0;i<pos.count;i++)assert.ok(Math.max(Math.abs(pos.getX(i)),Math.abs(pos.getZ(i)))>=Cave.HALF);
+ for(const r of t.ramps){
+  const x=r.axis==='x'?(r.x0+r.x1)/2:r.center,z=r.axis==='x'?r.center:(r.z0+r.z1)/2;
+  ray.set(new THREE.Vector3(x,650,z),new THREE.Vector3(0,-1,0));assert.ok(Math.abs(ray.intersectObject(floor)[0].point.y-t.at(x,z))<.001);
+ }
+ const pos=wall.geometry.attributes.position;for(let i=0;i<pos.count;i++)assert.ok(Math.max(Math.abs(pos.getX(i)),Math.abs(pos.getZ(i)))>=Cave.HALF);
  Cave.dispose(v);
 });
-test('spawns válidos até nos cantos, distribuição e acesso ao topo',()=>{
+test('spawns respeitam limites, desníveis e regiões elevadas',()=>{
  const t=Cave.generate(1998),random=Cave.rng(912);
- for(const x of [-1782,0,1782])for(const z of [-1782,0,1782])for(let i=0;i<60;i++){
-  const s=t.around(x,z,530,850,random,55);
-  assert.ok(t.inside(s.x,s.y,55));
-  assert.ok(Math.hypot(s.x-x,s.y-z)>=500);
+ for(const x of [-1782,0,1782])for(const z of [-1782,0,1782])for(let i=0;i<40;i++){
+  const s=t.around(x,z,530,850,random,55);assert.ok(t.canStand(s.x,s.y,55));assert.ok(Math.hypot(s.x-x,s.y-z)>=500);
  }
- let elevated=0,near=0;
- for(let i=0;i<250;i++){const p=t.scatter(random,i<20);assert.ok(t.inside(p.x,p.y,45));if(t.at(p.x,p.y)>65)elevated++;if(Math.hypot(p.x,p.y)<740)near++}
- assert.ok(elevated>15);assert.ok(near>=20);
+ const regions=new Set();let near=0;
+ for(let i=0;i<250;i++){const p=t.scatter(random,i<20);assert.ok(t.canStand(p.x,p.y,35));regions.add(t.sectorAt(p.x,p.y).id);if(Math.hypot(p.x,p.y)<740)near++}
+ assert.equal(regions.size,6);assert.ok(near>=20);
 });
 test('salto mantém altura absoluta em rampas, aterrissa e não permite salto duplo',()=>{
  const p={jump:0,jumpV:0,airY:100};
  assert.ok(Cave.startJump(p,100));assert.equal(Cave.startJump(p,100),false);
  Cave.advanceJump(p,.1,105);assert.ok(p.jump>0);assert.ok(p.airY>=105);
- let last;
- for(let i=0;i<100;i++){Cave.advanceJump(p,.016,110);last=p.jump}
- assert.equal(last,0);assert.equal(p.airY,110);assert.equal(p.jumpV,0);
+ for(let i=0;i<100;i++)Cave.advanceJump(p,.016,110);
+ assert.equal(p.jump,0);assert.equal(p.airY,110);assert.equal(p.jumpV,0);
  assert.ok(Cave.startJump(p,110));Cave.advanceJump(p,.05,145);assert.equal(p.jump,0);assert.equal(p.airY,145);
 });

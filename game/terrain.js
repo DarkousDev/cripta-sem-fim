@@ -1,9 +1,9 @@
-// Terreno original de caverna: o mesmo heightfield alimenta a malha e a física.
+// Caverna em grandes plataformas planas; rampas específicas conectam os níveis.
 (function(root,factory){
  const api=factory();if(typeof module==='object'&&module.exports)module.exports=api;else root.CaveTerrain=api;
 })(typeof window==='object'?window:globalThis,()=>{
  'use strict';
- const HALF=1800,SEGMENTS=144,STEP=2*HALF/SEGMENTS,STRIDE=SEGMENTS+1;
+ const HALF=1800,LEVEL=55,NAV_STEP=60,NAV_SIZE=2*HALF/NAV_STEP,NAV_RADIUS=34;
  const clamp=(v,lo,hi)=>Math.max(lo,Math.min(hi,v));
  const smooth=t=>{t=clamp(t,0,1);return t*t*(3-2*t)};
  function rng(seed){
@@ -19,74 +19,204 @@
   const a=h(i,j)*(1-u)+h(i+1,j)*u,b=h(i,j+1)*(1-u)+h(i+1,j+1)*u;
   return a*(1-v)+b*v;
  }
- function mesaDistance(x,z,m){
-  const dx=x-m.x,dz=z-m.z,u=dx*m.cos+dz*m.sin,v=-dx*m.sin+dz*m.cos;
-  const qx=Math.abs(u)-m.rx+m.corner,qz=Math.abs(v)-m.rz+m.corner;
-  return Math.hypot(Math.max(qx,0),Math.max(qz,0))+Math.min(Math.max(qx,qz),0)-m.corner;
- }
+ // Cada célula do mapa pertence a um setor retangular ou a uma rampa explícita.
  function generate(seed){
-  seed=seed>>>0;const random=rng(seed),locations=[];
-  for(let z=-1;z<=1;z++)for(let x=-1;x<=1;x++)if(x||z)locations.push([x,z]);
-  for(let i=locations.length-1;i>0;i--){const j=Math.floor(random()*(i+1));[locations[i],locations[j]]=[locations[j],locations[i]]}
-  const chosen=locations.slice(0,6);if(!chosen.some(([x,z])=>x===0&&z===-1))chosen[5]=[0,-1];
-  const mesas=chosen.map(([x,z],i)=>{
-   const angle=random()*Math.PI*2;
-   return {x:x*(z===0?860:1030)+(random()-.5)*145,z:z*(x===0?860:1030)+(random()-.5)*145,rx:180+random()*85,rz:160+random()*70,corner:70+random()*35,
-    cos:Math.cos(angle),sin:Math.sin(angle),height:105+i*9+random()*13,ramp:340+random()*80,phase:random()*Math.PI*2};
-  });
-  const heights=new Float32Array(STRIDE*STRIDE);
-  for(let j=0;j<=SEGMENTS;j++)for(let i=0;i<=SEGMENTS;i++){
-   const x=-HALF+i*STEP,z=-HALF+j*STEP;
-   let elevation=0;
-   for(const m of mesas){
-    const d=mesaDistance(x,z,m),a=Math.atan2(z-m.z,x-m.x);
-    // Uma aproximação mais comprida de cada mesa (rampa), sem penhasco em nenhuma direção.
-    const width=m.ramp+55*(1+Math.cos(a-m.phase));
-    elevation=Math.max(elevation,m.height*(1-smooth(d/width)));
-   }
-   const natural=(noise(x/165,z/165,seed)-.5)*8+(noise(x/63,z/63,seed^2917)-.5)*2.5;
-   const center=smooth((Math.hypot(x,z)-130)/140);
-   heights[j*STRIDE+i]=(elevation+natural)*center;
+  seed=seed>>>0;const random=rng(seed),flipX=random()<.5,flipZ=random()<.5;
+  const split=400+Math.floor(random()*100/20)*20;
+  const xs=[-HALF,flipX?-split:split,HALF],zs=[-HALF,-620+Math.floor(random()*160/20)*20,460+Math.floor(random()*180/20)*20,HALF];
+  const pattern=[[2,4],[0,2],[2,6]],sectors=[],ramps=[];
+  for(let j=0;j<3;j++)for(let i=0;i<2;i++){
+   const tier=pattern[flipZ?2-j:j][flipX?1-i:i];
+   sectors.push({id:j*2+i,x0:xs[i],x1:xs[i+1],z0:zs[j],z1:zs[j+1],x:(xs[i]+xs[i+1])/2,z:(zs[j]+zs[j+1])/2,height:tier*LEVEL,tier,ramps:[]});
   }
-  function at(x,z){
-   const gx=clamp((x+HALF)/STEP,0,SEGMENTS),gz=clamp((z+HALF)/STEP,0,SEGMENTS);
-   const i=Math.min(SEGMENTS-1,Math.floor(gx)),j=Math.min(SEGMENTS-1,Math.floor(gz)),u=gx-i,v=gz-j,k=j*STRIDE+i;
-   const a=heights[k],b=heights[k+1],c=heights[k+STRIDE],d=heights[k+STRIDE+1];
-   // Interpolação das mesmas duas faces criadas em geometry(), sem desnível entre malha e colisão.
-   return u+v<=1?a+(b-a)*u+(c-a)*v:d+(c-d)*(1-u)+(b-d)*(1-v);
+  const overlaps=(a,b,m=0)=>a.x0<b.x1+m&&a.x1>b.x0-m&&a.z0<b.z1+m&&a.z1>b.z0-m;
+  function connect(a,b,axis){
+   const low=a.height<b.height?a:b,high=low===a?b:a,dir=axis==='x'?Math.sign(high.x-low.x):Math.sign(high.z-low.z);
+   const edge=axis==='x'?(dir>0?low.x1:low.x0):(dir>0?low.z1:low.z0);
+   const rise=high.height-low.height,length=Math.ceil(rise/.48/20)*20,width=300+Math.floor(random()*4)*20;
+   const lo=axis==='x'?low.z0:low.x0,hi=axis==='x'?low.z1:low.x1;
+   const centerMin=lo+width/2+115,centerMax=hi-width/2-115;
+   const make=center=>{
+    const foot=edge-dir*length;
+    const r={id:ramps.length,from:low.id,to:high.id,axis,dir,edge,foot,width,length,low:low.height,high:high.height,rise,center};
+    if(axis==='x')Object.assign(r,{x0:Math.min(foot,edge),x1:Math.max(foot,edge),z0:center-width/2,z1:center+width/2,entry:{x:foot-dir*50,y:center},exit:{x:edge+dir*50,y:center}});
+    else Object.assign(r,{z0:Math.min(foot,edge),z1:Math.max(foot,edge),x0:center-width/2,x1:center+width/2,entry:{x:center,y:foot-dir*50},exit:{x:center,y:edge+dir*50}});
+    return r;
+   };
+   let r;
+   // As rampas precisam ter largura livre e não podem se cruzar no mesmo setor.
+   for(let k=0;k<30;k++){const t=make(centerMin+random()*(centerMax-centerMin));if(!low.ramps.some(q=>overlaps(q,t,65))){r=t;break}}
+   if(!r)for(let center=centerMin;center<=centerMax;center+=10){const t=make(center);if(!low.ramps.some(q=>overlaps(q,t,45))){r=t;break}}
+   if(!r)throw new Error('Não foi possível conectar os setores');
+   ramps.push(r);low.ramps.push(r);
   }
+  // Todos os sete pares de vizinhos têm conexão, inclusive caminhos alternativos em circuito.
+  // Primeiro os acessos norte/sul, depois os laterais para reservar espaço nas esquinas.
+  for(let j=0;j<2;j++)for(let i=0;i<2;i++)connect(sectors[j*2+i],sectors[(j+1)*2+i],'z');
+  for(let j=0;j<3;j++)connect(sectors[j*2],sectors[j*2+1],'x');
   const inside=(x,z,margin=0)=>Number.isFinite(x)&&Number.isFinite(z)&&Math.abs(x)<=HALF-margin&&Math.abs(z)<=HALF-margin;
-  const bound=(n,r=0)=>clamp(n,-HALF+r,HALF-r);
-  const slope=(x,z,r=14)=>Math.hypot((at(x+r,z)-at(x-r,z))/(2*r),(at(x,z+r)-at(x,z-r))/(2*r));
-  const normal=(x,z,r=12)=>{const a=(at(x-r,z)-at(x+r,z))/(2*r),b=(at(x,z-r)-at(x,z+r))/(2*r),m=Math.hypot(a,1,b);return [a/m,1/m,b/m]};
-  function around(x,z,min,max,random=Math.random,margin=45){
-   for(let i=0;i<48;i++){
-    const a=random()*Math.PI*2,d=Math.sqrt(min*min+random()*(max*max-min*min));
-    const px=x+Math.cos(a)*d,pz=z+Math.sin(a)*d;
-    if(inside(px,pz,margin))return {x:px,y:pz};
+  const bound=(v,r=0)=>clamp(v,-HALF+r,HALF-r);
+  function sectorAt(x,z){return sectors[(z<zs[1]?0:z<zs[2]?1:2)*2+(x<xs[1]?0:1)]}
+  function rampAt(x,z,sector=sectorAt(x,z)){
+   return sector.ramps.find(r=>x>=r.x0&&x<=r.x1&&z>=r.z0&&z<=r.z1)||null;
+  }
+  function surface(x,z){const sector=sectorAt(x,z);return rampAt(x,z,sector)||sector}
+  function elevation(s,x,z){return s.axis?s.low+s.rise*clamp(((s.axis==='x'?x:z)-s.foot)*s.dir/s.length,0,1):s.height}
+  function at(x,z){x=bound(x);z=bound(z);return elevation(surface(x,z),x,z)}
+  const slope=(x,z)=>{const r=rampAt(x,z);return r?r.rise/r.length:0};
+  function normal(x,z){
+   const r=rampAt(x,z);if(!r)return [0,1,0];
+   const gradient=r.dir*r.rise/r.length,m=Math.hypot(1,gradient);
+   return [r.axis==='x'?-gradient/m:0,1/m,r.axis==='z'?-gradient/m:0];
+  }
+  const offsets=[[1,0],[-1,0],[0,1],[0,-1],[.7071,.7071],[-.7071,.7071],[.7071,-.7071],[-.7071,-.7071]];
+  function canStand(x,z,r=0){
+   if(!inside(x,z,r))return false;if(!r)return true;
+   const h=at(x,z),tol=r*.64+2;
+   for(const [u,v] of offsets)if(Math.abs(at(x+u*r,z+v*r)-h)>tol)return false;
+   return true;
+  }
+  function clearPath(x,z,nx,nz,r=0){
+   const d=Math.hypot(nx-x,nz-z);
+   if(!d)return canStand(nx,nz,r);
+   // Testa a distância em segmentos curtos: uma face vertical nunca vira uma rampa.
+   const steps=Math.max(1,Math.ceil(d/12)),maxRise=d/steps*.64+1.25;let h=at(x,z);
+   for(let i=1;i<=steps;i++){
+    const t=i/steps,px=x+(nx-x)*t,pz=z+(nz-z)*t,v=at(px,pz);
+    if(Math.abs(v-h)>maxRise||!canStand(px,pz,r))return false;h=v;
    }
-   // Backup para cantos: escolhe uma direção voltada para dentro, sem amontoar na parede.
-   const a=Math.atan2(-z,-x)+(random()-.5)*.35,d=(min+max)/2;
-   return {x:bound(x+Math.cos(a)*d,margin),y:bound(z+Math.sin(a)*d,margin)};
+   return true;
+  }
+  function walk(actor,dx,dz,r=18,grounded=true){
+   function attempt(x,z){
+    const nx=bound(x,r),nz=bound(z,r);
+    if(!clearPath(actor.x,actor.y,nx,nz,r))return false;
+    let f=1;if(grounded){const d=Math.hypot(nx-actor.x,nz-actor.y),dh=at(nx,nz)-at(actor.x,actor.y);if(d)f=d/Math.hypot(d,dh)}
+    actor.x+=(nx-actor.x)*f;actor.y+=(nz-actor.y)*f;return true;
+   }
+   if(!attempt(actor.x+dx,actor.y+dz)){
+    // Desliza pela lateral da plataforma, em vez de prender o jogador no canto.
+    attempt(actor.x+dx,actor.y);attempt(actor.x,actor.y+dz);
+   }
+  }
+  function around(x,z,min,max,random=Math.random,margin=45){
+   for(let i=0;i<120;i++){
+    const a=random()*Math.PI*2,d=Math.sqrt(min*min+random()*(max*max-min*min)),px=x+Math.cos(a)*d,pz=z+Math.sin(a)*d;
+    if(canStand(px,pz,margin))return {x:px,y:pz};
+   }
+   for(let i=0;i<72;i++){
+    const a=i*Math.PI/36,d=(min+max)/2,px=x+Math.cos(a)*d,pz=z+Math.sin(a)*d;
+    if(canStand(px,pz,margin))return {x:px,y:pz};
+   }
+   return {x:0,y:0}; // centro inferior sempre livre
   }
   function scatter(random,near=false){
    if(near)return around(0,0,135,740,random,45);
-   return {x:(random()*2-1)*(HALF-55),y:(random()*2-1)*(HALF-55)};
+   for(let i=0;i<100;i++){const x=(random()*2-1)*(HALF-55),y=(random()*2-1)*(HALF-55);if(canStand(x,y,35))return {x,y}}
+   return {x:0,y:0};
   }
+  // Uma malha ortogonal cortada nos limites exatos das plataformas e das rampas.
+  // Planos independentes + faces verticais explícitas: sem interpolação entre andares.
   function geometry(){
-   const positions=new Float32Array(heights.length*3),uvs=new Float32Array(heights.length*2),colors=new Float32Array(heights.length*3);
-   const indices=new Uint16Array(SEGMENTS*SEGMENTS*6);let n=0;
-   for(let j=0;j<=SEGMENTS;j++)for(let i=0;i<=SEGMENTS;i++){
-    const k=j*STRIDE+i,x=-HALF+i*STEP,z=-HALF+j*STEP,h=heights[k],s=slope(x,z);
-    const tone=.86+(noise(x/260,z/260,seed^987)-.5)*.10;
-    const top=smooth((h-18)/110),side=smooth(s/.5),bands=(.5+.5*Math.sin(h*.18+noise(x/115,z/115,seed)*2))*side;
-    positions.set([x,h,z],k*3);uvs.set([(x+HALF)/190,(z+HALF)/190],k*2);
-    colors.set([tone+top*.09+side*.04-bands*.05,tone+top*.045-bands*.09,tone+top*.005-side*.065-bands*.08],k*3);
-    if(i<SEGMENTS&&j<SEGMENTS){indices.set([k,k+STRIDE,k+1,k+1,k+STRIDE,k+STRIDE+1],n);n+=6}
+   const xx=[...new Set([...xs,...ramps.flatMap(r=>[r.x0,r.x1])])].sort((a,b)=>a-b);
+   const zz=[...new Set([...zs,...ramps.flatMap(r=>[r.z0,r.z1])])].sort((a,b)=>a-b);
+   const positions=[],uvs=[],colors=[],indices=[],cells=[];
+   function quad(points,face,kind,surface){
+    const n=positions.length/3;
+    points.forEach(([x,h,z],i)=>{
+     const tone=.84+(noise(x/260,z/260,seed^987)-.5)*.10,top=h/(6*LEVEL);
+     positions.push(x,h,z);
+     if(face==='x')uvs.push(z/150,h/135);else if(face==='z')uvs.push(x/150,h/135);else uvs.push((x+HALF)/185,(z+HALF)/185);
+     if(kind==='wall'){
+      const v=(i<2?.47:.65)+(noise(x/100,z/100,seed^85)-.5)*.12;
+      colors.push(v*.97,v,v*1.05);
+     }else if(surface.axis){colors.push(tone+.15,tone+.12,tone+.06)}
+     else colors.push(tone+top*.10,tone+top*.055,tone-top*.02);
+    });
+    indices.push(n,n+1,n+2,n+2,n+1,n+3);
    }
-   return {positions,uvs,colors,indices};
+   for(let j=0;j<zz.length-1;j++)for(let i=0;i<xx.length-1;i++){
+    const x0=xx[i],x1=xx[i+1],z0=zz[j],z1=zz[j+1],s=surface((x0+x1)/2,(z0+z1)/2);
+    const h=(x,z)=>elevation(s,x,z);
+    cells[j*(xx.length-1)+i]=s;
+    quad([[x0,h(x0,z0),z0],[x0,h(x0,z1),z1],[x1,h(x1,z0),z0],[x1,h(x1,z1),z1]],'top','top',s);
+   }
+   function cliff(a,b,x0,z0,x1,z1,face){
+    const a0=elevation(a,x0,z0),b0=elevation(b,x0,z0),a1=elevation(a,x1,z1),b1=elevation(b,x1,z1);
+    if(Math.max(Math.abs(a0-b0),Math.abs(a1-b1))<.001)return;
+    const lo0=Math.min(a0,b0),hi0=Math.max(a0,b0),lo1=Math.min(a1,b1),hi1=Math.max(a1,b1);
+    quad([[x0,lo0,z0],[x1,lo1,z1],[x0,hi0,z0],[x1,hi1,z1]],face,'wall',a);
+   }
+   const cols=xx.length-1,rows=zz.length-1;
+   for(let j=0;j<rows;j++)for(let i=0;i<cols;i++){
+    const k=j*cols+i,s=cells[k];
+    if(i+1<cols)cliff(s,cells[k+1],xx[i+1],zz[j],xx[i+1],zz[j+1],'x');
+    if(j+1<rows)cliff(s,cells[k+cols],xx[i],zz[j+1],xx[i+1],zz[j+1],'z');
+   }
+   return {positions:new Float32Array(positions),uvs:new Float32Array(uvs),colors:new Float32Array(colors),indices:new Uint32Array(indices)};
   }
-  return {seed,heights,mesas,at,inside,bound,slope,normal,around,scatter,geometry};
+  // Fluxo de navegação compartilhado pelos inimigos, calculado uma vez por célula do jogador.
+  let nav=null,flow=null,flowCell=-1;
+  function navigation(){
+   if(nav)return nav;
+   const n=NAV_SIZE*NAV_SIZE,valid=new Uint8Array(n),links=new Int32Array(n*8);links.fill(-1);
+   const point=i=>({x:-HALF+(i%NAV_SIZE+.5)*NAV_STEP,y:-HALF+(Math.floor(i/NAV_SIZE)+.5)*NAV_STEP});
+   for(let i=0;i<n;i++){const p=point(i);valid[i]=canStand(p.x,p.y,NAV_RADIUS)?1:0}
+   const dirs=[[1,0],[0,1],[-1,0],[0,-1],[1,1],[-1,1],[-1,-1],[1,-1]];
+   for(let i=0;i<n;i++)if(valid[i]){
+    const x=i%NAV_SIZE,z=Math.floor(i/NAV_SIZE),p=point(i);
+    for(let d=0;d<8;d++){
+     const [dx,dz]=dirs[d],u=x+dx,v=z+dz,j=v*NAV_SIZE+u;
+     if(u<0||u>=NAV_SIZE||v<0||v>=NAV_SIZE||!valid[j]||j<i)continue;
+     const q=point(j);
+     if(clearPath(p.x,p.y,q.x,q.y,NAV_RADIUS)&&clearPath(q.x,q.y,p.x,p.y,NAV_RADIUS)){
+      links[i*8+d]=j;links[j*8+(d<4?(d+2)%4:4+(d-4+2)%4)]=i;
+     }
+    }
+   }
+   nav={valid,links,point};return nav;
+  }
+  function nearestNode(x,z,r=18){
+   const n=navigation(),ix=clamp(Math.floor((x+HALF)/NAV_STEP),0,NAV_SIZE-1),iz=clamp(Math.floor((z+HALF)/NAV_STEP),0,NAV_SIZE-1);
+   let best=-1,dist=Infinity;
+   for(let span=0;span<=4;span++){
+    for(let j=Math.max(0,iz-span);j<=Math.min(NAV_SIZE-1,iz+span);j++)for(let i=Math.max(0,ix-span);i<=Math.min(NAV_SIZE-1,ix+span);i++){
+     if(span&&Math.max(Math.abs(i-ix),Math.abs(j-iz))!==span)continue;
+     const k=j*NAV_SIZE+i;if(!n.valid[k])continue;const p=n.point(k),d=Math.hypot(p.x-x,p.y-z);
+     if(d<dist&&clearPath(x,z,p.x,p.y,r)){dist=d;best=k}
+    }
+    if(best>=0)return best;
+   }
+   return best;
+  }
+  function flowTo(x,z){
+   const ix=clamp(Math.floor((x+HALF)/NAV_STEP),0,NAV_SIZE-1),iz=clamp(Math.floor((z+HALF)/NAV_STEP),0,NAV_SIZE-1),cell=iz*NAV_SIZE+ix;
+   if(flow&&flowCell===cell)return flow;
+   const n=navigation(),target=nearestNode(x,z,18);flowCell=cell;
+   const next=new Int32Array(n.valid.length),queue=new Int32Array(n.valid.length);next.fill(-1);
+   if(target<0)return flow={target,next,visited:0};
+   let head=0,tail=1;queue[0]=target;next[target]=target;
+   while(head<tail){
+    const k=queue[head++];
+    for(let d=0;d<8;d++){const j=n.links[k*8+d];if(j>=0&&next[j]<0){next[j]=k;queue[tail++]=j}}
+   }
+   return flow={target,next,visited:tail};
+  }
+  function route(actor,target,r=18){
+   const a=sectorAt(actor.x,actor.y),b=sectorAt(target.x,target.y);
+   const rect={x0:Math.min(actor.x,target.x)-r,x1:Math.max(actor.x,target.x)+r,z0:Math.min(actor.y,target.y)-r,z1:Math.max(actor.y,target.y)+r};
+   if(a===b&&!a.ramps.some(q=>overlaps(q,rect))||Math.hypot(target.x-actor.x,target.y-actor.y)<155&&clearPath(actor.x,actor.y,target.x,target.y,r)){actor.navNode=-1;return target}
+   const n=navigation(),f=flowTo(target.x,target.y);
+   let k=actor.navNode;
+   if(!Number.isInteger(k)||k<0||f.next[k]<0||Math.hypot(n.point(k).x-actor.x,n.point(k).y-actor.y)>NAV_STEP*2)k=nearestNode(actor.x,actor.y,r);
+   if(k<0||f.next[k]<0){actor.navNode=-1;return target}
+   let p=n.point(k);
+   if(Math.hypot(p.x-actor.x,p.y-actor.y)<12&&f.next[k]!==k){k=f.next[k];p=n.point(k)}
+   actor.navNode=k;
+   if(f.next[k]===k&&clearPath(actor.x,actor.y,target.x,target.y,r))return target;
+   return p;
+  }
+  return {seed,sectors,ramps,at,sectorAt,rampAt,inside,bound,slope,normal,canStand,clearPath,walk,around,scatter,geometry,navigation,nearestNode,flowTo,route};
  }
  // Textura de pedra contínua: ruído multifrequência, veios e fissuras irregulares.
  function rockTexture(THREE,doc=document){
@@ -122,7 +252,7 @@
    const k=i%count,side=Math.floor(k/perSide),t=k%perSide/perSide;
    const x=side===0?-1+2*t:side===1?1:side===2?1-2*t:-1;
    const z=side===0?-1:side===1?-1+2*t:side===2?1:1-2*t;
-   const base=terrain.at(x*HALF,z*HALF)-4,rough=noise(k/4,0,seed,64),jag=hash(k,2,seed),top=185+rough*100+jag*32;
+   const base=-4,rough=noise(k/4,0,seed,64),jag=hash(k,2,seed),top=6*LEVEL+185+rough*100+jag*32;
    for(let l=0;l<layers;l++){
     const h=[0,18+14*jag,48+22*jag,top*.49,top*.75,top,top-26][l],out=[0,10+32*jag,10+55*rough,35+35*jag,12+68*rough,60+70*jag,190][l],e=HALF+out;
     positions.push(x*e,base+h,z*e);uvs.push(i*2*HALF/(perSide*150),h/125);
@@ -134,7 +264,7 @@
  }
  function visual(THREE,terrain,texture){
   const root=new THREE.Group();
-  const ground=new THREE.Mesh(buffer(THREE,terrain.geometry()),new THREE.MeshStandardMaterial({map:texture,bumpMap:texture,bumpScale:4.4,roughness:1,vertexColors:true}));
+  const ground=new THREE.Mesh(buffer(THREE,terrain.geometry()),new THREE.MeshStandardMaterial({map:texture,bumpMap:texture,bumpScale:4.4,roughness:1,vertexColors:true,side:THREE.DoubleSide}));
   const wall=new THREE.Mesh(buffer(THREE,perimeter(terrain)),new THREE.MeshStandardMaterial({map:texture,bumpMap:texture,bumpScale:7,roughness:1,vertexColors:true,side:THREE.DoubleSide}));
   root.add(ground,wall);return root;
  }
@@ -144,5 +274,5 @@
   else p.airY=newGround;
  }
  function startJump(p,ground){if(p.jump>0)return false;p.airY=ground+.55;p.jump=.55;p.jumpV=129.25;return true}
- return {HALF,SEGMENTS,STEP,rng,generate,rockTexture,visual,dispose,perimeter,advanceJump,startJump};
+ return {HALF,LEVEL,NAV_STEP,rng,generate,rockTexture,visual,dispose,perimeter,advanceJump,startJump};
 });
