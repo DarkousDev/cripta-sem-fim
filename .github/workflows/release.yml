@@ -11,6 +11,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   windows:
+    if: github.ref == 'refs/heads/main'
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
