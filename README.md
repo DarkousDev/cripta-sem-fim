@@ -23,6 +23,7 @@ game/
   index.html
   character.js
   terrain.js
+  combat.js
   assets/
     characters/shinobi/
       character.json
@@ -39,7 +40,10 @@ game/
 O personagem ativo é o AnimMan, fornecido pelo proprietário em Correr.fbx, convertido para GLB com o ciclo Run original e clips Idle/Jump provisórios. O Samurai anterior permanece como fallback se o carregamento falhar. Para trocar o personagem, ajuste `character.json`. Para adicionar animações GLB, veja [guia](game/assets/characters/shinobi/animations/README.md). Os clips separados precisam usar o mesmo rig. Os assets são incluídos automaticamente no manifesto; nomes de arquivos devem usar letras sem acento, números, "_", "-" e "." (sem espaços). Sempre teste o modelo e seus clips antes da publicação.
 
 ## Caverna procedural
-O mapa é um quadrado de 3.600 × 3.600 unidades, dividido em seis grandes setores retangulares e planos, em quatro níveis (0, 110, 220 e 330 unidades). Sete rampas amplas conectam os setores, inclusive entre áreas elevadas. Posição, dimensões e orientação variam a cada partida. Os desníveis têm faces verticais, não colinas ou paredes soltas no interior; o perímetro rochoso delimita o mapa. A colisão impede atravessar os desníveis, e a navegação de inimigos usa rotas transitáveis pelas rampas. Baús e jarros são posicionados longe de bordas. O minimapa indica os níveis e as ligações por rampas. A geometria, a física e a câmera usam a mesma superfície; a textura rochosa é gerada localmente. Os testes determinísticos estão em `scripts/terrain.test.cjs`.
+O mapa é um quadrado de 3.600 × 3.600 unidades, dividido em seis grandes setores retangulares e planos, em quatro níveis (0, 110, 220 e 330 unidades). As faixas têm recortes deslocados e dimensões variadas, com rotação ortogonal por semente. Pelo menos sete rampas de largura (220–540 unidades) e comprimento variáveis conectam os setores; acessos adicionais podem aparecer. A geração verifica a conectividade completa da malha, refazendo distribuições que formem corredores isolados. As paredes exteriores encostam no piso mesmo nos níveis elevados. O jogador pode cair das bordas, com gravidade e métricas de altura/velocidade de impacto ao aterrissar (dano de queda ainda não aplicado); subir as faces verticais continua bloqueado e inimigos utilizam as rampas. Baús e jarros são posicionados em áreas seguras, longe de bordas. O minimapa indica os níveis e acessos. Testes determinísticos em `scripts/terrain.test.cjs`.
+
+## Ataques
+A katana lança meias-luas sempre no plano horizontal, na altura de lançamento; upgrades de área aumentam a geometria e o alcance de impacto. Wukong gira um bastão radial durante uma volta em torno do jogador, com dano no percurso efetivamente varrido. Cada projétil adicional acrescenta um bastão com sentido alternado e um impacto por inimigo por giro. A área aumenta o alcance, e a geometria do mapa bloqueia impactos através de rocha. Testes em `scripts/combat.test.cjs`.
 
 ## Desenvolvimento local
 Com Node.js 22: `npm install`, `npm test`, `npm start`. Para compilar no Windows: `npm run build`. Builds locais sem GITHUB_REPOSITORY ou com CRIPTA_PREVIEW=1 não consultam atualizações. Para compilar o instalador DEV separado: `npm run build:dev`. `npm run prepare-game` gera os arquivos vendor, release.json e release-assets automaticamente.
