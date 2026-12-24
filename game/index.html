@@ -2,7 +2,7 @@
 <html lang="pt-BR"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Cripta sem Fim</title>
-<meta name="claude:search" content="Jogo de sobrevivência 3D em que um shinobi enfrenta esqueletos com ataques automáticos. O jogador se move, coleta experiência e combina armas, anéis e itens. Estilo Vampire Survivors.">
+<meta name="claude:search" content="Jogo de sobrevivência 3D em que um shinobi enfrenta esqueletos com ataques automáticos. Explore uma caverna procedural com regiões elevadas e rampas, colete experiência e combine armas, anéis e itens.">
 <style>
 :root{box-sizing:border-box;padding:env(safe-area-inset-top,0) 0 env(safe-area-inset-bottom,0)}
 *{box-sizing:inherit;margin:0;padding:0}
@@ -51,6 +51,7 @@ window.__threeReady.catch(error => {
 </script>
 <script src="assets/characters/shinobi/placeholder.js"></script>
 <script src="character.js"></script>
+<script src="terrain.js"></script>
 <script>
 window.__threeReady.then(() => {
 const $=id=>document.getElementById(id),cv=$('c'),menu=$('menu');
@@ -78,6 +79,18 @@ const ITEMS={
  proj:{n:'Aljava mágica',i:'✳️',d:'+1 projétil ou golpe extra',m:3},
  area:{n:'Lente arcana',i:'⭕',d:'+18% de área (katana, bastão e fogo)',m:5}};
 let W,H,p,foes,shots,gems,goldDrops,chests,jars,fx,t,kills,spawnT,ev,horde,warn,msg,state='menu',keys={},touch=null,last=0;
+const Cave=window.CaveTerrain;
+let terrain=Cave.generate(Date.now()>>>0),terrainView;
+const ground=(x,y)=>terrain.at(x,y);
+const playerHeight=()=>ground(p.x,p.y)+p.jump;
+const playerDistance=(x,y)=>Math.hypot(x-p.x,y-p.y,ground(x,y)-playerHeight());
+function walk(actor,dx,dy,radius,grounded=true){
+ const x=terrain.bound(actor.x+dx,radius),y=terrain.bound(actor.y+dy,radius);
+ if(grounded){
+  const d=Math.hypot(x-actor.x,y-actor.y),dh=ground(x,y)-ground(actor.x,actor.y);
+  const f=d>0?d/Math.hypot(d,dh):0;actor.x+=(x-actor.x)*f;actor.y+=(y-actor.y)*f;
+ }else{actor.x=x;actor.y=y}
+}
 const lv=(o,k)=>o[k]||0;
 const bonus=(k,base=.1)=>p.r[k]?base*Math.pow(1.3,p.r[k]-1):0;
 const stat={
@@ -85,11 +98,11 @@ const stat={
  arm:()=>bonus('arm'),cd:()=>Math.pow(.92,lv(p.it,'amp'))*(1-bonus('rec')),vel:()=>1+bonus('vel')};
 // Mantém jarros e baús separados, inclusive baús grátis derrubados por elites.
 function chestSpotClear(x,y){
- return (!jars||jars.every(j=>Math.hypot(x-j.x,y-j.y)>=58)) &&
+ return terrain.inside(x,y,35)&&terrain.slope(x,y)<.77&&(!jars||jars.every(j=>Math.hypot(x-j.x,y-j.y)>=58)) &&
         (!chests||chests.every(c=>Math.hypot(x-c.x,y-c.y)>=40));
 }
 function jarSpotClear(x,y){
- return (!chests||chests.every(c=>Math.hypot(x-c.x,y-c.y)>=58)) &&
+ return terrain.inside(x,y,23)&&terrain.slope(x,y)<.77&&(!chests||chests.every(c=>Math.hypot(x-c.x,y-c.y)>=58)) &&
         (!jars||jars.every(j=>Math.hypot(x-j.x,y-j.y)>=28));
 }
 function addChest(x,y,free=false){
@@ -111,10 +124,12 @@ function addJar(x,y){
 }
 function start(){
  if(riggedHero)riggedHero.reset();
- p={x:0,y:0,hp:100,max:100,lvl:1,xp:0,need:8,gold:0,chestCost:25,w:{adaga:1},r:{},it:{},cd:{},inv:0,a:0,jump:0,jumpV:0};
- foes=[];shots=[];gems=[];goldDrops=[];chests=[];jars=[];fx=[];t=kills=spawnT=ev=horde=warn=0;keys={};touch=null;yaw=Math.PI;
- for(let i=0;i<55;i++){const a=Math.random()*Math.PI*2,d=180+Math.random()*1250;addChest(Math.cos(a)*d,Math.sin(a)*d,false);}
- for(let i=0;i<95;i++){const a=Math.random()*Math.PI*2,d=100+Math.random()*1500;addJar(Math.cos(a)*d,Math.sin(a)*d);}
+ rebuildTerrain((Math.random()*4294967296)>>>0);
+ p={x:0,y:0,hp:100,max:100,lvl:1,xp:0,need:8,gold:0,chestCost:25,w:{adaga:1},r:{},it:{},cd:{},inv:0,a:0,jump:0,jumpV:0,airY:ground(0,0)};
+ foes=[];shots=[];gems=[];goldDrops=[];chests=[];jars=[];fx=[];t=kills=spawnT=ev=horde=warn=0;keys={};touch=null;yaw=Math.PI;lx=ly=face=0;
+ const random=Cave.rng(terrain.seed^0x8a923);
+ function populate(count,near,place){for(let i=0;i<count;i++)for(let attempt=0;attempt<30;attempt++){const pt=terrain.scatter(random,i<near);if(place(pt.x,pt.y))break}}
+ populate(55,10,addChest);populate(95,18,addJar);
  menu.hidden=true;state='play';$('top').hidden=false;slots();
 }
 function screen(title,text,opts){
@@ -149,9 +164,9 @@ function openChest(chest){
 }
 const EVENTS=[[240],[420,'BOCARRINHA'],[600],[840,'LINGUAZINHA']];
 function spawn(boss){
- const a=Math.random()*7,d=Math.hypot(W,H)/2+40,m=1+t/90,fast=!boss&&t>30&&Math.random()<.2;
+ const m=1+t/90,fast=!boss&&t>30&&Math.random()<.2,spot=terrain.around(p.x,p.y,530,850,Math.random,boss?55:35);
  const hp=boss?(boss=='BOCARRINHA'?2000:6000):(fast?12:22)*m;
- foes.push({x:p.x+Math.cos(a)*d,y:p.y+Math.sin(a)*d,hp,max:hp,r:boss?32:fast?9:13,v:boss?55:fast?110:58+Math.min(30,t/8),boss,c:boss?'#b84a62':fast?'#e9b44c':'#8fa86b',hit:0});
+ foes.push({x:spot.x,y:spot.y,hp,max:hp,r:boss?32:fast?9:13,v:boss?55:fast?110:58+Math.min(30,t/8),boss,c:boss?'#b84a62':fast?'#e9b44c':'#8fa86b',hit:0});
  const e=foes.at(-1);if(!boss&&t>60&&Math.random()<.08){e.elite=1;e.hp*=2;e.max*=2;e.r*=1.25}
 }
 function hurt(e,base){
@@ -179,18 +194,19 @@ function update(dt){
  let dx=(keys.d?1:0)-(keys.a?1:0),dy=(keys.s||keys.arrowdown?1:0)-(keys.w||keys.arrowup?1:0);
  yaw+=((keys.arrowleft||keys.q?1:0)-(keys.arrowright||keys.r?1:0))*2.6*dt;
  if(touch){dx=(touch.x-touch.sx)/40;dy=(touch.y-touch.sy)/40}
- const m=Math.max(1,Math.hypot(dx,dy)),sp=150*(1+.08*lv(p.it,'bota')),s_=Math.sin(yaw),c_=Math.cos(yaw);p.x+=(-c_*dx-s_*dy)/m*sp*dt;p.y+=(s_*dx-c_*dy)/m*sp*dt;
- if(p.jump>0){p.jumpV-=620*dt;p.jump=Math.max(0,p.jump+p.jumpV*dt);if(p.jump===0)p.jumpV=0;}
+ const m=Math.max(1,Math.hypot(dx,dy)),sp=150*(1+.08*lv(p.it,'bota')),s_=Math.sin(yaw),c_=Math.cos(yaw);
+ walk(p,(-c_*dx-s_*dy)/m*sp*dt,(s_*dx-c_*dy)/m*sp*dt,18,p.jump<=0);
+ Cave.advanceJump(p,dt,ground(p.x,p.y));
  spawnT-=dt;if(spawnT<=0&&foes.length<(t<horde?250:180)){spawnT=Math.max(.18,.9-t/200)/(t<horde?4:1);spawn()}
  const next=EVENTS[ev];
  if(next&&t>=next[0]){ev++;warn=t+4;msg=next[1]?next[1]+' A CAMINHO':'HORDA DE INIMIGOS A CAMINHO!';if(next[1])spawn(next[1]);else{horde=t+30;for(let i=0;i<30;i++)spawn()}}
  for(const k in p.w){p.cd[k]=(p.cd[k]||0)-dt;if(p.cd[k]<=0){p.cd[k]=WEAPONS[k].cd*stat.cd();attack(k,WEAPONS[k].dmg*(1+.3*(p.w[k]-1)))}}
  for(const e of foes){
-  const a=Math.atan2(p.y-e.y,p.x-e.x);e.x+=Math.cos(a)*e.v*dt;e.y+=Math.sin(a)*e.v*dt;e.hit-=dt;
-  if(e.hp>0&&p.inv<=0&&Math.hypot(p.x-e.x,p.y-e.y)<e.r+(e.boss=='LINGUAZINHA'?55:11)){p.hp-=(e.boss?25:e.elite?9*1.3:9)*(1-stat.arm());p.inv=.6}
+  const a=Math.atan2(p.y-e.y,p.x-e.x),d=Math.min(e.v*dt,Math.hypot(p.x-e.x,p.y-e.y));walk(e,Math.cos(a)*d,Math.sin(a)*d,Math.max(14,e.r));e.hit-=dt;
+  if(e.hp>0&&p.inv<=0&&playerDistance(e.x,e.y)<e.r+(e.boss=='LINGUAZINHA'?55:11)){p.hp-=(e.boss?25:e.elite?9*1.3:9)*(1-stat.arm());p.inv=.6}
  }
  for(const s of shots){
-  s.x+=s.vx*dt;s.y+=s.vy*dt;s.life-=dt;
+  s.x+=s.vx*dt;s.y+=s.vy*dt;s.life-=dt;if(!terrain.inside(s.x,s.y)){s.life=0;continue}
   for(const e of foes){
    if(e.hp<=0||s.seen.has(e)||Math.hypot(s.x-e.x,s.y-e.y)>e.r+s.r)continue;
    s.seen.add(e);
@@ -200,13 +216,13 @@ function update(dt){
  }
  for(const g of gems){
   const d=Math.hypot(p.x-g.x,p.y-g.y);
-  if(d<60*(1+.4*lv(p.it,'ima'))*(1+bonus('ima'))||g.pull){g.pull=1;const a=Math.atan2(p.y-g.y,p.x-g.x);g.x+=Math.cos(a)*400*dt;g.y+=Math.sin(a)*400*dt}
+  if(d<60*(1+.4*lv(p.it,'ima'))*(1+bonus('ima'))||g.pull){g.pull=1;const f=Math.min(1,400*dt/Math.max(d,.001));g.x+=(p.x-g.x)*f;g.y+=(p.y-g.y)*f}
   if(d<14){g.got=1;p.xp+=g.v*(1+bonus('xp'))}
  }
- for(const g of goldDrops){const d=Math.hypot(p.x-g.x,p.y-g.y);if(d<850||g.pull){g.pull=1;const a=Math.atan2(p.y-g.y,p.x-g.x);g.x+=Math.cos(a)*Math.min(900,500+d)*dt;g.y+=Math.sin(a)*Math.min(900,500+d)*dt}if(d<18){g.got=1;p.gold+=g.v}}
- for(const jar of jars){if(!jar.broken&&Math.hypot(p.x-jar.x,p.y-jar.y)<15){jar.broken=true;if(Math.random()<.5){const v=20+Math.floor(Math.random()*31);p.gold+=v;msg=`+${v} OURO`; }else{const v=20+Math.floor(Math.random()*31);p.xp+=v;msg=`+${v} XP`;}warn=t+1.5}}
+ for(const g of goldDrops){const d=Math.hypot(p.x-g.x,p.y-g.y),f=Math.min(1,Math.min(900,500+d)*dt/Math.max(d,.001));g.pull=1;g.x+=(p.x-g.x)*f;g.y+=(p.y-g.y)*f;if(d<18){g.got=1;p.gold+=g.v}}
+ for(const jar of jars){if(!jar.broken&&playerDistance(jar.x,jar.y)<15){jar.broken=true;if(Math.random()<.5){const v=20+Math.floor(Math.random()*31);p.gold+=v;msg=`+${v} OURO`; }else{const v=20+Math.floor(Math.random()*31);p.xp+=v;msg=`+${v} XP`;}warn=t+1.5}}
  foes=foes.filter(e=>e.hp>0);shots=shots.filter(s=>s.life>0);gems=gems.filter(g=>!g.got);goldDrops=goldDrops.filter(g=>!g.got);jars=jars.filter(j=>!j.broken);
- let nearby=null,nearD=75;for(const ch of chests){if(ch.opened)continue;const d=Math.hypot(p.x-ch.x,p.y-ch.y);if(d<nearD){nearD=d;nearby=ch}}
+ let nearby=null,nearD=75;for(const ch of chests){if(ch.opened)continue;const d=playerDistance(ch.x,ch.y);if(d<nearD){nearD=d;nearby=ch}}
  if(keys.e&&nearby){keys.e=0;openChest(nearby)}
  fx.forEach(f=>f.t-=dt);fx=fx.filter(f=>f.t>0);
  if(p.hp<=0){p.hp=0;state='over';screen('Você caiu',`Sobreviveu ${clock()}, nível ${p.lvl}, ${kills} abates.`,[['Jogar de novo',start],['Menu principal',mainMenu]])}
@@ -242,9 +258,10 @@ gltfScript.onload=()=>{
 gltfScript.onerror=()=>console.warn('GLTFLoader indisponível; usando os modelos padrão.');
 document.head.appendChild(gltfScript);
 
-scene.background=new THREE.Color('#10171c');scene.fog=new THREE.Fog('#10171c',800,1700);
-scene.add(new THREE.HemisphereLight(0xcfe0ff,0x30281f,.75));
-const sun=new THREE.DirectionalLight(0xfff1d8,.6);sun.position.set(-1,2,1);scene.add(sun);
+scene.background=new THREE.Color('#151c22');scene.fog=new THREE.Fog('#151c22',620,1650);
+scene.add(new THREE.HemisphereLight(0xe3e9f5,0x494e50,.8));
+const sun=new THREE.DirectionalLight(0xf0e9dc,.86);sun.position.set(-3,4,2);scene.add(sun);
+const fill=new THREE.DirectionalLight(0x8da5c1,.38);fill.position.set(2,2,-4);scene.add(fill);
 function size(){W=cv.clientWidth;H=cv.clientHeight;R.setPixelRatio(Math.min(devicePixelRatio||1,2));R.setSize(W,H,false);cam.aspect=W/H;cam.updateProjectionMatrix()}
 addEventListener('resize',size);size();
 const mat=c=>new THREE.MeshLambertMaterial({color:c}),glow=c=>new THREE.MeshBasicMaterial({color:c,transparent:true});
@@ -272,7 +289,7 @@ function animate(moving){
  const s=Math.sin(step_)*run, bob=Math.abs(Math.sin(step_*2))*.035*run;
  body.rotation.x=.10+run*.30;body.rotation.z=Math.sin(step_)*.035*run;body.position.y=HIP+bob;arms.forEach((a,i)=>{a.rotation.x=-.72*run+Math.sin(step_+(i?Math.PI:0))*.09*run;a.rotation.z=(i?1:-1)*(.08+.12*run)});
  legs.forEach((l,i)=>{const phase=step_+(i?Math.PI:0);l.rotation.x=Math.sin(phase)*.72*run+(1-run)*Math.sin(t*1.8+i)*.025;l.rotation.z=Math.cos(phase)*.06*run});
- hero.position.y=p?Math.max(0,p.jump)*.55:0;
+
 }
 // esqueleto: peças unidas numa só geometria
 function merge(parts){const pos=[],nor=[],col=[];for(const [geo,c,px,py,pz,rz=0,rx=0] of parts){const g=geo.toNonIndexed();g.rotateX(rx);g.rotateZ(rz);g.translate(px,py,pz);const k=new THREE.Color(c);pos.push(...g.attributes.position.array);nor.push(...g.attributes.normal.array);for(let i=0;i<g.attributes.position.count;i++)col.push(k.r,k.g,k.b)}
@@ -289,11 +306,26 @@ const gemMesh=crowd(new THREE.OctahedronGeometry(4),600,new THREE.MeshBasicMater
 const goldMesh=crowd(new THREE.OctahedronGeometry(4),600,new THREE.MeshBasicMaterial({color:'#ffd34e'}));
 function put(o,i,px,py,pz,ry,s,c,sy=1){M.position.set(px,py,pz);M.rotation.set(0,ry,0);M.scale.set(s,s*sy,s);M.updateMatrix();o.setMatrixAt(i,M.matrix);if(c)o.setColorAt(i,C.setRGB(...c))}
 function done(o,n){o.count=n;o.instanceMatrix.needsUpdate=true;if(o.instanceColor)o.instanceColor.needsUpdate=true}
-// chão
-const tile=document.createElement('canvas');tile.width=tile.height=128;const tx=tile.getContext('2d');
-tx.fillStyle='#39464c';tx.fillRect(0,0,128,128);tx.fillStyle='#313d43';tx.fillRect(0,0,64,64);tx.fillRect(64,64,64,64);tx.strokeStyle='#222b30';tx.lineWidth=3;tx.strokeRect(0,0,64,64);tx.strokeRect(64,64,64,64);
-const tex=new THREE.CanvasTexture(tile);tex.wrapS=tex.wrapT=THREE.RepeatWrapping;tex.repeat.set(32,32);
-const floor=add(scene,new THREE.PlaneGeometry(4096,4096),new THREE.MeshLambertMaterial({map:tex}),0,-1,0,-Math.PI/2);
+// Superfície e paredes externas — geradas uma vez por partida, não acompanham a câmera.
+const stone=Cave.rockTexture(THREE);
+function rebuildTerrain(seed){
+ if(terrainView){scene.remove(terrainView);Cave.dispose(terrainView)}
+ terrain=Cave.generate(seed);terrainView=Cave.visual(THREE,terrain,stone);scene.add(terrainView);
+}
+rebuildTerrain(terrain.seed);
+const terrainUp=new THREE.Vector3(0,1,0),surfaceNormal=new THREE.Vector3(),yawQ=new THREE.Quaternion();
+function onGround(object,x,y,rotation=0,offset=0){
+ surfaceNormal.set(...terrain.normal(x,y));
+ object.position.set(x,ground(x,y)+offset,y);
+ object.quaternion.setFromUnitVectors(terrainUp,surfaceNormal);
+ yawQ.setFromAxisAngle(terrainUp,rotation);object.quaternion.multiply(yawQ);
+}
+// Sombra de contato leve: deixa clara a posição do jogador também durante o salto.
+const shadowCanvas=document.createElement('canvas');shadowCanvas.width=shadowCanvas.height=64;
+const sh=shadowCanvas.getContext('2d'),gradient=sh.createRadialGradient(32,32,1,32,32,32);
+gradient.addColorStop(0,'rgba(12,10,9,.57)');gradient.addColorStop(.55,'rgba(12,10,9,.32)');gradient.addColorStop(1,'rgba(12,10,9,0)');
+sh.fillStyle=gradient;sh.fillRect(0,0,64,64);
+const playerShadow=new THREE.Mesh(new THREE.PlaneGeometry(43,43).rotateX(-Math.PI/2),new THREE.MeshBasicMaterial({map:new THREE.CanvasTexture(shadowCanvas),transparent:true,depthWrite:false,polygonOffset:true,polygonOffsetFactor:-1,polygonOffsetUnits:-1}));scene.add(playerShadow);
 // projéteis, efeitos e chefes: objetos reaproveitados
 const pools={};
 function take(k,make){const q=pools[k]||(pools[k]={list:[],n:0});if(q.n==q.list.length){const o=make();scene.add(o);q.list.push(o)}const o=q.list[q.n++];o.visible=true;return o}
@@ -304,42 +336,59 @@ const MAKE={
  fogo:()=>{const g=new THREE.Group();add(g,ball(9),glow('#ff6a2a'),0,0,0);add(g,ball(5),glow('#ffe08a'),0,6,0);return g},
  katana:flat(new THREE.RingGeometry(.55,1,40,1,-1.57,3.14),'#eaf6ff')};
 let lx=0,ly=0,face=0,yaw=Math.PI,look=null;
+function cameraFollow(){
+ const x=p.x,y=p.y,base=ground(x,y),fx=Math.sin(yaw),fz=Math.cos(yaw);
+ const cx=terrain.bound(x-fx*335,42),cz=terrain.bound(y-fz*335,42);
+ let cy=Math.max(base+248,ground(cx,cz)+125);
+ // Se a câmera atravessaria uma elevação, sobe para manter a linha de visão livre.
+ for(let i=1;i<8;i++){const t=i/8,g=ground(x+(cx-x)*t,y+(cz-y)*t);cy=Math.max(cy,base+28+(g+20-(base+28))/t)}
+ cam.position.set(cx,cy,cz);cam.lookAt(terrain.bound(x+fx*57,10),base+27+p.jump*.23,terrain.bound(y+fz*57,10));
+}
+function areaDecal(){
+ const geo=new THREE.RingGeometry(0,1,40,6).rotateX(-Math.PI/2),o=new THREE.Mesh(geo,glow('#fff'));
+ o.userData.unit=geo.attributes.position.array.slice();o.material.depthWrite=false;return o;
+}
+function setDecal(o,f){
+ const key=terrain.seed+':'+f.x+':'+f.y+':'+f.r+':'+(f.spin?1:0);
+ if(o.userData.key===key)return;o.userData.key=key;
+ const a=o.geometry.attributes.position,unit=o.userData.unit;for(let i=0;i<a.count;i++){const x=unit[i*3]*f.r,z=unit[i*3+2]*f.r;a.setXYZ(i,x,ground(f.x+x,f.y+z)+2.5,z)}
+ a.needsUpdate=true;o.geometry.computeBoundingSphere();o.position.set(f.x,0,f.y);
+}
 function draw(dt){
  for(const k in pools){pools[k].n=0;pools[k].list.forEach(o=>o.visible=false)}
- if(!p){if(riggedHero)riggedHero.update(dt,false,false,false);done(bones,0);done(elites,0);done(gemMesh,0);done(goldMesh,0);cam.position.set(0,120,200);cam.lookAt(0,20,0);hero.position.set(0,0,0);R.render(scene,cam);return}
+ if(!p){if(riggedHero)riggedHero.update(dt,false,false,false);done(bones,0);done(elites,0);done(gemMesh,0);done(goldMesh,0);cam.position.set(0,180,275);cam.lookAt(0,20,0);hero.position.set(0,ground(0,0),0);hero.visible=true;onGround(playerShadow,0,0,0,1.6);R.render(scene,cam);return}
  const moving=Math.hypot(p.x-lx,p.y-ly)>.3;animate(moving);if(riggedHero)riggedHero.update(dt,moving,p.jump>0,p.hp<=0);
  if(moving)face=Math.atan2(p.x-lx,p.y-ly);lx=p.x;ly=p.y;
- hero.position.set(p.x,Math.max(0,p.jump)*.55,p.y);hero.rotation.y=face;hero.visible=p.inv<=0||!!(p.inv*12&1);
- const fx_=Math.sin(yaw),fz_=Math.cos(yaw);cam.position.set(p.x-fx_*290,200,p.y-fz_*290);cam.lookAt(p.x+fx_*60,20,p.y+fz_*60);
- floor.position.set(Math.round(p.x/128)*128,-1,Math.round(p.y/128)*128);
+ hero.position.set(p.x,playerHeight(),p.y);hero.rotation.y=face;hero.visible=p.inv<=0||!!(p.inv*12&1);
+ onGround(playerShadow,p.x,p.y,0,1.6);playerShadow.material.opacity=Math.max(.12,1-p.jump*.012);cameraFollow();
  let a=0,b=0;
  for(const e of foes){
   const s=e.boss?2.8:e.r/13*(e.elite?1.05:1.1),phase=t*(e.elite?9:7.2)+e.x*.031+e.y*.017,ry=Math.atan2(p.x-e.x,p.y-e.y)+Math.sin(phase*.5)*.055,bob=Math.abs(Math.sin(phase))* (e.boss?5:4.5);
-  const c=e.hit>0?[4,4,4]:e.boss=='BOCARRINHA'?[1,.45,.4]:e.boss?[.7,1,.55]:[1,1,1];
-  if(e.elite&&b<120)put(elites,b++,e.x,bob,e.y,ry,s,c,1+Math.sin(phase)*.025);else if(a<330)put(bones,a++,e.x,bob,e.y,ry,s,c,1+Math.sin(phase)*.035);
+  const gy=ground(e.x,e.y),c=e.hit>0?[4,4,4]:e.boss=='BOCARRINHA'?[1,.45,.4]:e.boss?[.7,1,.55]:[1,1,1];
+  if(e.elite&&b<120)put(elites,b++,e.x,gy+bob,e.y,ry,s,c,1+Math.sin(phase)*.025);else if(a<330)put(bones,a++,e.x,gy+bob,e.y,ry,s,c,1+Math.sin(phase)*.035);
   if(e.boss){
-   const bar=take('bar',()=>new THREE.Mesh(box(1,6,2),glow('#ff4d3d')));bar.position.set(e.x,125,e.y);bar.scale.x=Math.max(1,90*e.hp/e.max);
-   if(e.boss=='BOCARRINHA'){const m=take('boca',()=>{const g=new THREE.Group();add(g,box(30,18,6),'#240406',0,0,0);for(let i=-12;i<=12;i+=6){add(g,box(3,6,2),'#fff',i,6,4);add(g,box(3,6,2),'#fff',i,-6,4)}return g});m.position.set(e.x+Math.sin(ry)*19,72,e.y+Math.cos(ry)*19);m.rotation.y=ry}
-   else{const m=take('lingua',()=>{const g=new THREE.Group();add(g,box(10,4,80),'#ff6f9c',0,0,40);return g});m.position.set(e.x,70,e.y);m.rotation.set(0,ry,0);m.rotateX(.6)}
+   const bar=take('bar',()=>new THREE.Mesh(box(1,6,2),glow('#ff4d3d')));bar.position.set(e.x,gy+125,e.y);bar.scale.x=Math.max(1,90*e.hp/e.max);
+   if(e.boss=='BOCARRINHA'){const m=take('boca',()=>{const g=new THREE.Group();add(g,box(30,18,6),'#240406',0,0,0);for(let i=-12;i<=12;i+=6){add(g,box(3,6,2),'#fff',i,6,4);add(g,box(3,6,2),'#fff',i,-6,4)}return g});m.position.set(e.x+Math.sin(ry)*19,gy+72,e.y+Math.cos(ry)*19);m.rotation.y=ry}
+   else{const m=take('lingua',()=>{const g=new THREE.Group();add(g,box(10,4,80),'#ff6f9c',0,0,40);return g});m.position.set(e.x,gy+70,e.y);m.rotation.set(0,ry,0);m.rotateX(.6)}
   }
  }
  done(bones,a);done(elites,b);
- let n=0;for(const g of gems){if(n==600)break;put(gemMesh,n++,g.x,7,g.y,t*3,g.v>3?2.2:g.v>1?1.5:1)}done(gemMesh,n);
- let gn=0;for(const g of goldDrops){if(gn>=600)break;put(goldMesh,gn++,g.x,8,g.y,t*4,1.25)}done(goldMesh,gn);
- for(const ch of chests){if(ch.opened)continue;const o=chestModel?take(ch.free?'freeChestModel':'chestModel',()=>chestModel.clone()):take(ch.free?'freeChest':'chest',()=>{const g=new THREE.Group();add(g,box(25,16,19),ch.free?'#65d6a5':'#9a5b2b',0,9,0);add(g,box(27,4,21),'#e9b44c',0,1,0);add(g,box(8,5,2),'#ffe28a',0,9,10);return g});o.position.set(ch.x,0,ch.y);o.rotation.y=Math.sin(t*1.2+ch.x)*.05}
- for(const j of jars){const o=take(jarModel?'jarModel':'jar',()=>jarModel?jarModel.clone():(()=>{const g=new THREE.Group();add(g,cyl(7,9,18,8),'#a96f45',0,9,0);add(g,cyl(8,7,3,8),'#d5a16c',0,18,0);g.scale.setScalar(.65);return g})());o.position.set(j.x,0,j.y);o.rotation.y=Math.sin(t*1.8+j.x)*.12}
+ let n=0;for(const g of gems){if(n==600)break;put(gemMesh,n++,g.x,ground(g.x,g.y)+7,g.y,t*3,g.v>3?2.2:g.v>1?1.5:1)}done(gemMesh,n);
+ let gn=0;for(const g of goldDrops){if(gn>=600)break;put(goldMesh,gn++,g.x,ground(g.x,g.y)+8,g.y,t*4,1.25)}done(goldMesh,gn);
+ for(const ch of chests){if(ch.opened)continue;const o=chestModel?take(ch.free?'freeChestModel':'chestModel',()=>chestModel.clone()):take(ch.free?'freeChest':'chest',()=>{const g=new THREE.Group();add(g,box(25,16,19),ch.free?'#65d6a5':'#9a5b2b',0,9,0);add(g,box(27,4,21),'#e9b44c',0,1,0);add(g,box(8,5,2),'#ffe28a',0,9,10);return g});onGround(o,ch.x,ch.y,Math.sin(t*1.2+ch.x)*.05,.5)}
+ for(const j of jars){const o=take(jarModel?'jarModel':'jar',()=>jarModel?jarModel.clone():(()=>{const g=new THREE.Group();add(g,cyl(7,9,18,8),'#a96f45',0,9,0);add(g,cyl(8,7,3,8),'#d5a16c',0,18,0);g.scale.setScalar(.65);return g})());onGround(o,j.x,j.y,Math.sin(t*1.8+j.x)*.12,.5)}
 
- for(const s of shots){const o=take(s.k,MAKE[s.k]);o.position.set(s.x,24,s.y);o.rotation.y=Math.atan2(-s.vy,s.vx);if(s.k=='katana')o.scale.setScalar(s.r)}
+ for(const s of shots){const o=take(s.k,MAKE[s.k]);o.position.set(s.x,ground(s.x,s.y)+24,s.y);o.rotation.y=Math.atan2(-s.vy,s.vx);if(s.k=='katana')o.scale.setScalar(s.r)}
  for(const f of fx){
-  const o=take('fx',flat(new THREE.CircleGeometry(1,48),'#fff'));o.position.set(f.x,f.spin?2:6,f.y);o.scale.setScalar(f.r);o.material.color.set(f.c);o.material.opacity=Math.min(.55,f.t*2.5);
-  if(f.spin){const st=take('staff',()=>{const g=new THREE.Group();add(g,box(2,4,4),'#b3261e',0,0,0).scale.x=.8;for(const s of[-1,1])add(g,box(.2,5,5),'#f2c14e',s*.9,0,0);return g});st.position.set(p.x,24,p.y);st.scale.x=f.r;st.rotation.y=f.t*31}
+  const o=take('fx',areaDecal);setDecal(o,f);o.material.color.set(f.c);o.material.opacity=Math.min(.55,f.t*2.5);
+  if(f.spin){const st=take('staff',()=>{const g=new THREE.Group();add(g,box(2,4,4),'#b3261e',0,0,0).scale.x=.8;for(const s of[-1,1])add(g,box(.2,5,5),'#f2c14e',s*.9,0,0);return g});st.position.set(p.x,playerHeight()+24,p.y);st.scale.x=f.r;st.rotation.y=f.t*31}
  }
  R.render(scene,cam);
  $('hp').style.width=100*p.hp/p.max+'%';$('xp').style.width=Math.min(100,100*p.xp/p.need)+'%';
  $('warn').textContent=t<warn?msg:'';$('time').textContent=clock();
- $('info').textContent=`Vida ${Math.ceil(p.hp)}/${p.max}   Nível ${p.lvl}   Abates ${kills}`;$('wallet').textContent=`◆ ${Math.floor(p.gold)} ouro   |   Baú: ${p.chestCost} ◆`;$('hint').textContent=chests.some(ch=>!ch.opened&&Math.hypot(p.x-ch.x,p.y-ch.y)<75)?'Pressione E para abrir o baú':'';
+ $('info').textContent=`Vida ${Math.ceil(p.hp)}/${p.max}   Nível ${p.lvl}   Abates ${kills}`;$('wallet').textContent=`◆ ${Math.floor(p.gold)} ouro   |   Baú: ${p.chestCost} ◆`;$('hint').textContent=chests.some(ch=>!ch.opened&&playerDistance(ch.x,ch.y)<75)?'Pressione E para abrir o baú':'';
 }
-addEventListener('keydown',e=>{const k=e.key.toLowerCase();if(k===' '){e.preventDefault();if(state==='play'&&p&&p.jump<=0){p.jump=1;p.jumpV=235}}
+addEventListener('keydown',e=>{const k=e.key.toLowerCase();if(k===' '){e.preventDefault();if(state==='play'&&p&&!e.repeat)Cave.startJump(p,ground(p.x,p.y));}
  if(k=='escape'&&(state=='play'||state=='pause')){if(state=='play'){state='pause';keys={};screen('Pausa','',[['Continuar',()=>{state='play';menu.hidden=true}],['Recomeçar',start],['Menu principal',mainMenu]])}else{state='play';menu.hidden=true}}
  keys[k]=1});
 addEventListener('keyup',e=>delete keys[e.key.toLowerCase()]);
@@ -352,7 +401,7 @@ const link=(u,n)=>`<a style="color:#7fd1c1" href="${u}" target="_blank" rel="noo
 const back=['Voltar',()=>mainMenu()];
 function mainMenu(){state='menu';p=null;warn=0;$('warn').textContent='';$('top').hidden=true;
  screen('Cripta sem Fim','Sobreviva o máximo que puder',[['Jogar',start],['Como jogar',howTo],['Créditos',credits]])}
-function howTo(){screen('Como jogar','Você só se move: as armas miram e atacam sozinhas.<br><br><b>PC:</b> WASD anda; Espaço pula; E abre baús próximos; arraste o mouse, ou use Q, R e setas ← →, para girar a câmera. Esc pausa.<br><b>Celular:</b> lado esquerdo anda, lado direito gira.<br><br>Colete XP. Ao subir de nível escolha armas ou anéis; itens de upgrade vêm dos baús. Baús custam 25 ouros e ficam 60% mais caros a cada abertura. Jarros dão 20–50 de ouro ou XP.<br>Hordas nos minutos 4 e 10. Bocarrinha no 7 e Linguazinha no 14.',[back])}
+function howTo(){screen('Como jogar','Você só se move: as armas miram e atacam sozinhas.<br><br><b>PC:</b> WASD anda; Espaço pula; E abre baús próximos; arraste o mouse, ou use Q, R e setas ← →, para girar a câmera. Esc pausa.<br><b>Celular:</b> lado esquerdo anda, lado direito gira.<br><br>Explore o terreno da caverna e suba pelas rampas para alcançar regiões elevadas.<br><br>Colete XP. Ao subir de nível escolha armas ou anéis; itens de upgrade vêm dos baús. Baús custam 25 ouros e ficam 60% mais caros a cada abertura. Jarros dão 20–50 de ouro ou XP.<br>Hordas nos minutos 4 e 10. Bocarrinha no 7 e Linguazinha no 14.',[back])}
 function credits(){screen('Créditos',`<b>Ideia e design do jogo</b><br>Kevin Campos Silva<br><br><b>Programação</b><br>feita com o Claude (IA da Anthropic)<br><br><b>Modelo do personagem</b><br>${link('https://sketchfab.com/3d-models/low-poly-samurai-c-sucker-punch-f80709bf9e4f442e98ee1eb233c584dd','Low-Poly Samurai C (Sucker Punch)')}<br>por ${link('https://sketchfab.com/DavidA3D','DavidA3D')}<br>Licença ${link('https://creativecommons.org/licenses/by-nc/4.0/','CC BY-NC 4.0')}<br>Adaptado: pernas separadas para animação, cores e tamanho ajustados<br><br><b>Motor 3D</b><br>${link('https://threejs.org','three.js')} (licença MIT)<br><br><small>Versão de testes, sem fins comerciais.</small>`,[back])}
 mainMenu();
 requestAnimationFrame(loop);

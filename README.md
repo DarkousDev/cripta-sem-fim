@@ -15,6 +15,7 @@ Quem usa o launcher 1.0.0 precisa instalar o 1.1.0 uma única vez, quando aprova
 game/
   index.html
   character.js
+  terrain.js
   assets/
     characters/shinobi/
       character.json
@@ -28,6 +29,9 @@ game/
   vendor/              (gerado)
 ```
 O Samurai provisório permanece ativo até configurar um modelo em `character.json`. Para adicionar animações GLB, veja [guia](game/assets/characters/shinobi/animations/README.md). Os clips separados precisam usar o mesmo rig. Os assets são incluídos automaticamente no manifesto; nomes de arquivos devem usar letras sem acento, números, "_", "-" e "." (sem espaços). Sempre teste o modelo e seus clips antes da publicação.
+
+## Caverna procedural
+O mapa é um quadrado de 3.600 × 3.600 unidades, com seis áreas elevadas. A semente, a posição, a forma, a altura e as inclinações mudam ao começar uma partida. Todas as elevações têm rampas transitáveis e não há paredes internas. O perímetro rochoso delimita o mapa. A mesma malha de altura é usada pela física, o posicionamento de objetos e a câmera; a textura da rocha é gerada localmente. A geração pode ser testada de forma determinística em `scripts/terrain.test.cjs`.
 
 ## Desenvolvimento local
 Com Node.js 22: `npm install`, `npm test`, `npm start`. Para compilar no Windows: `npm run build`. Builds locais sem GITHUB_REPOSITORY ou com CRIPTA_PREVIEW=1 não consultam atualizações. `npm run prepare-game` gera os arquivos vendor, release.json e release-assets automaticamente.
