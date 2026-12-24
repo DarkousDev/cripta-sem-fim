@@ -27,6 +27,7 @@ game/
     characters/shinobi/
       character.json
       placeholder.js
+      model.glb
       animations/
     enemies/
     props/
@@ -35,7 +36,7 @@ game/
     textures/
   vendor/              (gerado)
 ```
-O Samurai provisório permanece ativo até configurar um modelo em `character.json`. Para adicionar animações GLB, veja [guia](game/assets/characters/shinobi/animations/README.md). Os clips separados precisam usar o mesmo rig. Os assets são incluídos automaticamente no manifesto; nomes de arquivos devem usar letras sem acento, números, "_", "-" e "." (sem espaços). Sempre teste o modelo e seus clips antes da publicação.
+O personagem ativo é o AnimMan, fornecido pelo proprietário em Correr.fbx, convertido para GLB com o ciclo Run original e clips Idle/Jump provisórios. O Samurai anterior permanece como fallback se o carregamento falhar. Para trocar o personagem, ajuste `character.json`. Para adicionar animações GLB, veja [guia](game/assets/characters/shinobi/animations/README.md). Os clips separados precisam usar o mesmo rig. Os assets são incluídos automaticamente no manifesto; nomes de arquivos devem usar letras sem acento, números, "_", "-" e "." (sem espaços). Sempre teste o modelo e seus clips antes da publicação.
 
 ## Caverna procedural
 O mapa é um quadrado de 3.600 × 3.600 unidades, dividido em seis grandes setores retangulares e planos, em quatro níveis (0, 110, 220 e 330 unidades). Sete rampas amplas conectam os setores, inclusive entre áreas elevadas. Posição, dimensões e orientação variam a cada partida. Os desníveis têm faces verticais, não colinas ou paredes soltas no interior; o perímetro rochoso delimita o mapa. A colisão impede atravessar os desníveis, e a navegação de inimigos usa rotas transitáveis pelas rampas. Baús e jarros são posicionados longe de bordas. O minimapa indica os níveis e as ligações por rampas. A geometria, a física e a câmera usam a mesma superfície; a textura rochosa é gerada localmente. Os testes determinísticos estão em `scripts/terrain.test.cjs`.

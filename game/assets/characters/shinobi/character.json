@@ -1,6 +1,10 @@
 {
-  "model": null,
+  "model": "model.glb",
   "height": 1.78,
   "rotationY": 0,
-  "animations": {}
+  "animations": {
+    "idle": "Idle_Provisorio",
+    "run": "Run",
+    "jump": "Jump_Provisorio"
+  }
 }

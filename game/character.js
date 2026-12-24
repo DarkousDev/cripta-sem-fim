@@ -11,14 +11,32 @@ window.loadShinobi=async (THREE,loader)=>{
  }
  const gltf=await loader.loadAsync(local(config.model)),model=gltf.scene;
  const root=new THREE.Group();root.add(model);
- model.rotation.y=Number(config.rotationY)||0;model.updateMatrixWorld(true);
- const size=new THREE.Box3().setFromObject(model).getSize(new THREE.Vector3());
+ model.rotation.y=Number(config.rotationY)||0;model.traverse(o=>{if(o.isSkinnedMesh)o.frustumCulled=false;});model.updateMatrixWorld(true);
+ // Box3 ignores skin deformation in Three r128; imported centimeter rigs can
+ // otherwise be scaled up 100x. Measure the actual bound vertices in world space.
+ function visualBounds(){
+  model.updateMatrixWorld(true);
+  const bounds=new THREE.Box3(),v=new THREE.Vector3(),b=new THREE.Box3();
+  model.traverse(o=>{
+   if(!o.isMesh)return;
+   if(o.isSkinnedMesh){
+    const n=o.geometry.attributes.position.count;
+    for(let i=0;i<n;i++)bounds.expandByPoint(o.boneTransform(i,v).applyMatrix4(o.matrixWorld));
+   }else{
+    if(!o.geometry.boundingBox)o.geometry.computeBoundingBox();
+    bounds.union(b.copy(o.geometry.boundingBox).applyMatrix4(o.matrixWorld));
+   }
+  });
+  return bounds;
+ }
+ const size=visualBounds().getSize(new THREE.Vector3());
  if(!Number.isFinite(size.y)||size.y<=0)throw new Error('Modelo sem altura válida');
  const height=Number(config.height)||1.78;
  if(height<=0||height>5)throw new Error('Altura inválida');
- model.scale.multiplyScalar(height/size.y);model.updateMatrixWorld(true);
- const bounds=new THREE.Box3().setFromObject(model),center=bounds.getCenter(new THREE.Vector3());
+ model.scale.multiplyScalar(height/size.y);
+ const bounds=visualBounds(),center=bounds.getCenter(new THREE.Vector3());
  model.position.x-=center.x;model.position.y-=bounds.min.y;model.position.z-=center.z;
+ model.updateMatrixWorld(true);
  const mixer=new THREE.AnimationMixer(model),actions={},loaded=new Map();
  for(const state of ['idle','run','jump','land','death']){
   const spec=config.animations?.[state];
@@ -42,11 +60,15 @@ window.loadShinobi=async (THREE,loader)=>{
  function play(name){
   const next=actions[name]||actions.idle;
   if(next===active)return;
-  if(active)active.fadeOut(.12);
-  next.reset().setEffectiveWeight(1).setEffectiveTimeScale(1).fadeIn(.12).play();active=next;
+  const previous=active;
+  if(previous)previous.fadeOut(.12);
+  next.reset().setEffectiveWeight(1).setEffectiveTimeScale(1);
+  if(previous)next.fadeIn(.12);
+  next.play();active=next;
  }
  mixer.addEventListener('finished',e=>{if(e.action===actions.land)landing=false;});
- return {root,reset(){mixer.stopAllAction();active=null;air=landing=dead=false;play('idle');},update(dt,moving,jumping,died){
+ play('idle');mixer.update(0);
+ return {root,reset(){mixer.stopAllAction();active=null;air=landing=dead=false;play('idle');mixer.update(0);},update(dt,moving,jumping,died){
   if(died){if(!dead){dead=true;landing=false;play('death');}}
   else{
    if(dead){mixer.stopAllAction();active=null;dead=false;}

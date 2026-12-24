@@ -124,3 +124,51 @@ test('instalador DEV usa ID, nome, artefato, atalho e diretório separados da ed
  assert.match(dev.artifactName,/DEV/);assert.equal(dev.directories.output,'dist-dev');
  assert.equal(dev.nsis.shortcutName,'Cripta sem Fim DEV');assert.equal(stable.appId,'br.criptasemfim.desktop');
 });
+
+test('AnimMan GLB toca corrida original e alterna entre as poses sem deformar a escala',async()=>{
+ const THREE=require('three'),game=path.resolve(__dirname,'../game');
+ // The same Three r128 GLTFLoader used in the Electron renderer, with no GPU required.
+ global.THREE=THREE;global.window=global;global.self=global;
+ const previousFetch=global.fetch;
+ try{
+  require('three/examples/js/loaders/GLTFLoader.js');
+  require('../game/character.js');
+  const assetDir=path.join(game,'assets/characters/shinobi');
+  const config=JSON.parse(await fs.readFile(path.join(assetDir,'character.json'),'utf8'));
+  const data=await fs.readFile(path.join(assetDir,config.model));
+  assert.equal(data.toString('ascii',0,4),'glTF');
+  assert.equal(data.readUInt32LE(8),data.length);
+  const loader=new THREE.GLTFLoader();
+  const gltf=await new Promise((resolve,reject)=>loader.parse(data.buffer.slice(data.byteOffset,data.byteOffset+data.byteLength),'',resolve,reject));
+  const run=gltf.animations.find(c=>c.name===config.animations.run);
+  assert.ok(run?.duration>.5&&run.duration<.75);
+  assert.ok(run.tracks.some(t=>t.name==='thigh_l.quaternion'));
+  const rootTrack=run.tracks.find(t=>t.name==='root.position');
+  if(rootTrack)assert.ok(rootTrack.values.every((x,i)=>Math.abs(x-rootTrack.values[i%3])<1e-5),'clip em seu lugar');
+  global.fetch=async()=>({ok:true,json:async()=>config});
+  const rig=await global.loadShinobi(THREE,{loadAsync:async()=>gltf});
+  const bone=n=>rig.root.getObjectByName(n);
+  function skinnedBounds(){
+   rig.root.updateMatrixWorld(true);
+   const bounds=new THREE.Box3(),v=new THREE.Vector3();
+   rig.root.traverse(o=>{if(o.isSkinnedMesh)for(let i=0;i<o.geometry.attributes.position.count;i++)bounds.expandByPoint(o.boneTransform(i,v).applyMatrix4(o.matrixWorld));});
+   return bounds;
+  }
+  const idle=skinnedBounds();
+  assert.ok(Math.abs(idle.min.y)<.035,'pés próximos do chão');
+  assert.ok(idle.max.y>1.65&&idle.max.y<1.85,'altura humana, não 100x');
+  const neutral=bone('thigh_l').quaternion.clone();
+  for(let i=0;i<19;i++)rig.update(1/60,true,false,false);
+  const first=bone('thigh_l').quaternion.clone();
+  for(let i=0;i<10;i++)rig.update(1/60,true,false,false);
+  const second=bone('thigh_l').quaternion.clone();
+  assert.ok(first.angleTo(neutral)>.15&&first.angleTo(second)>.15,'corrida realmente move os ossos');
+  const r=skinnedBounds();assert.ok(r.max.y<1.85&&r.min.y>-.08,'escala estável na corrida');
+  for(let i=0;i<18;i++)rig.update(1/60,true,true,false);
+  const j=skinnedBounds();assert.ok(j.min.y>.03&&j.max.y<1.9,'pose aérea sem deslocamento incorreto da raiz');
+  for(let i=0;i<30;i++)rig.update(1/60,false,false,false);
+  assert.ok(bone('thigh_l').quaternion.angleTo(neutral)<.015,'retorna à pose neutra ao pousar');
+  rig.reset();
+  assert.ok(bone('thigh_l').quaternion.angleTo(neutral)<.015);
+ }finally{global.fetch=previousFetch;delete global.THREE;delete global.window;delete global.self;delete global.loadShinobi;}
+});
