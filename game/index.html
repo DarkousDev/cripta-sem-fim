@@ -203,13 +203,14 @@ function update(dt){
  const m=Math.max(1,Math.hypot(dx,dy)),sp=150*(1+.08*lv(p.it,'bota')),s_=Math.sin(yaw),c_=Math.cos(yaw);
  const vx=(-c_*dx-s_*dy)/m*sp,vz=(s_*dx-c_*dy)/m*sp;
  p.intentX=vx;p.intentZ=vz;p.mantleFrame=null;
+ if(!p.mantle&&p.mantleVisualLift)p.mantleVisualLift*=Math.exp(-dt*18);
  if(p.jumpRequest){
   p.jumpRequest=false;
   if(!p.mantle){
    const want=Math.hypot(vx,vz)>1,ux=want?vx:Math.sin(face),uz=want?vz:Math.cos(face);
    const ledge=terrain.findLedge(p,ux,uz),object=Mantle.findObject(p,ux,uz,terrain,chestSupports(),25,2*Cave.LEVEL);
    const target=object&&(!ledge||object.distance<ledge.distance)?object:ledge;
-   if(!target||!Mantle.begin(p,target,riggedHero?.mantleClips,Cave.LEVEL))Cave.startJump(p,p.support?.h??ground(p.x,p.y));
+   if(!target||!Mantle.begin(p,target,riggedHero?.mantleClips,Cave.LEVEL,riggedHero))Cave.startJump(p,p.support?.h??ground(p.x,p.y));
   }
  }
  if(p.mantle)Mantle.advance(p,dt);
@@ -357,7 +358,7 @@ function onGround(object,x,y,rotation=0,offset=0){
 function chestSupports(){
  const size=chestBounds||{x:27,y:17,z:21};
  return chests.filter(ch=>!ch.opened&&Math.hypot(ch.x-p.x,ch.y-p.y)<65&&!terrain.rampAt(ch.x,ch.y)).map(ch=>({
-  x:ch.x,y:ch.y,h:ground(ch.x,ch.y)+.5+size.y,hx:Math.max(4,size.x*.40),hz:Math.max(4,size.z*.40),valid:()=>!ch.opened
+  x:ch.x,y:ch.y,h:ground(ch.x,ch.y)+.5+size.y,hx:Math.max(4,size.x*.40),hz:Math.max(4,size.z*.40),edgeHx:size.x*.5,edgeHz:size.z*.5,valid:()=>!ch.opened
  }));
 }
 // Aproxima os props sólidos para o ragdoll; o movimento vivo e a coleta
@@ -453,7 +454,7 @@ function draw(dt){
   face+=angle*(1-Math.exp(-dt*18));
  }
  lx=p.x;ly=p.y;
- hero.position.set(p.x,playerHeight(),p.y);hero.rotation.y=face;hero.visible=p.hp<=0||p.inv<=0||!!(p.inv*12&1);
+ hero.position.set(p.x,playerHeight()+(p.mantleVisualLift||0),p.y);hero.rotation.y=face;hero.visible=p.hp<=0||p.inv<=0||!!(p.inv*12&1);
  if(riggedHero)riggedHero.update(dt,moving,p.airborne||p.jump>0,p.hp<=0,p.jumpV,{
   height:p.jump,mantle:p.mantleFrame,speedRatio:moveBlend*dt/Math.max(.001,dt*150*(1+.08*lv(p.it,'bota'))),landing:p.pendingLanding,
   terrain,props:p.hp<=0&&!riggedHero.physicsCenter?(p.deathProps??=deathProps()):undefined,velocity:[mx/Math.max(.001,dt),p.jumpV,mz/Math.max(.001,dt)],

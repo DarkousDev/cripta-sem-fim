@@ -259,6 +259,41 @@ test('AnimMan GLB usa animações ALS de impulso, fase aérea, impacto e escalad
    tick(4,false,false,0,{mantle:{name,progress:1}});
    tick(10,true,false);assert.equal(rig.animationState,'run');assert.equal(rig.landingOverlay,null);
   }
+  // Regressão: testa a pele real e as interseções de triângulos
+  // durante TODA a escalada, não apenas a posição final do personagem.
+  const Mantle=require('../game/mantle.js'),hero=new THREE.Group();hero.scale.setScalar(30);hero.add(rig.root);
+  let actualPose;
+  const provider={
+   prepareMantlePose(...args){return actualPose=rig.prepareMantlePose(...args)},
+   fitMantleHands(...args){return actualPose=rig.fitMantleHands(...args)}
+  };
+  for(const [height,slope,distance,side,angle] of [[20,0,22,false,0],[34,0,12,true,Math.PI],[55,0,25,false,Math.PI/2],[85,0,12,false,-Math.PI/2],[110,0,25,true,0],[86,.44,12,false,Math.PI/2],[34,-.44,25,true,Math.PI]]){
+   rig.reset();
+   const nx=Math.round(Math.sin(angle)),nz=Math.round(Math.cos(angle)),edge={x:nx*17,y:nz*17,h:height,nx,nz,edgeX:0,edgeY:0,high:{h:height,t:slope,n:0},low:{h:0,t:0,n:0}};
+   const p={x:-nx*distance,y:-nz*distance,airY:0,jump:0,jumpV:0,airborne:false,mantleSide:side};
+   hero.position.set(p.x,0,p.y);hero.rotation.y=angle;hero.updateMatrixWorld(true);
+   assert.ok(Mantle.begin(p,edge,rig.mantleClips,55,provider));
+   let n=0,grips=0,prev=-distance;
+   while(p.mantle&&n++<200){
+    Mantle.advance(p,1/60);
+    const d=p.x*nx+p.y*nz,h=p.airY+(p.mantleVisualLift||0);
+    assert.ok(d-prev<=2.501,'sem salto horizontal para dentro do patamar');prev=d;
+    const req=Mantle.requiredUpper(actualPose,edge.high,0,d);
+    assert.ok(req<=h+.075,'triângulo dentro da parede: '+JSON.stringify({height,slope,n,d,h,req}));
+    assert.ok(Mantle.requiredLower(actualPose,edge.low,0,d)<=h+.075,'pele abaixo do piso inferior');
+    if(p.mantleFrame.progress>.30&&p.mantleFrame.progress<(height>55?.65:.50)){
+     const g=actualPose.grips[0].point;
+     const gap=Math.hypot(d+g.z-.85,h+g.y-height-slope*g.x-.35);
+     assert.ok(gap<4,'a mão de apoio deve permanecer na quina: '+JSON.stringify({height,slope,n,gap}));
+     grips++;
+    }
+    hero.position.set(p.x,h,p.y);hero.updateMatrixWorld(true);
+   }
+   assert.ok(n<200&&!p.mantle&&grips>0,'escalada deve terminar e apoiar a mão');
+   assert.equal(p.airY,height);assert.ok(Math.hypot(p.x-edge.x,p.y-edge.y)<.001);
+   assert.ok(!p.airborne);
+  }
+  hero.remove(rig.root);
   assert.ok(Object.keys(clips).every(k=>seen.has(k)),[...seen].join(','));
   rig.reset();assert.equal(rig.animationState,'idle');assert.equal(rig.landingOverlay,null);
   assert.ok(bone('thigh_l').quaternion.angleTo(neutral)<.015);

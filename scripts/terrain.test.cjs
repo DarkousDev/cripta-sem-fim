@@ -256,6 +256,9 @@ test('salto mantém altura absoluta em rampas, aterrissa e não permite salto du
  assert.ok(Cave.startJump(p,110));Cave.advanceJump(p,.05,145);assert.equal(p.jump,0);assert.equal(p.airY,145);
 });
 
+// Fixture mínima para a integração com o mapa; o teste do GLB
+// usa a malha real e a cinemática de todos os ossos.
+const mantleFixture={prepareMantlePose:()=>({meshes:[{vertices:new Float32Array([-2,0,-2,2,0,-2,0,4,2]),edges:new Uint32Array([0,1,1,2,2,0])}],grips:[]})};
 test('escalada nasce em faces reais, seleciona altura e termina sobre apoio válido',()=>{
  const Mantle=require('../game/mantle'),clips=require('../game/assets/characters/shinobi/character.json').animations;
  let low=0,high=0,tooHigh=0;
@@ -271,10 +274,10 @@ test('escalada nasce em faces reais, seleciona altura e termina sobre apoio vál
    const ledge=t.findLedge(p,nx,nz);
    if(r.rise*frac>2*Cave.LEVEL){assert.equal(ledge,null);tooHigh++;continue}
    if(!ledge)continue;
-   const start=p.airY;assert.ok(Mantle.begin(p,ledge,clips,Cave.LEVEL));
+   const start=p.airY;assert.ok(Mantle.begin(p,ledge,clips,Cave.LEVEL,mantleFixture));
    if(ledge.h-start<=Cave.LEVEL){assert.equal(p.mantle.name,'mantleLowLH');low++}else{assert.equal(p.mantle.name,'mantleHigh');high++}
-   assert.ok(!p.airborne);let prev=start;
-   while(p.mantle){Mantle.advance(p,1/60);assert.ok(p.airY>=prev-.001);prev=p.airY;}
+   assert.ok(!p.airborne);let steps=0;
+   while(p.mantle&&steps++<200)Mantle.advance(p,1/60);assert.ok(!p.mantle,'escalada deve terminar');
    assert.equal(p.airY,t.at(p.x,p.y));assert.equal(p.airY,ledge.h);assert.equal(p.airborne,false);
    assert.equal(t.playerContacts(p.x,p.y,p.airY).length,0);
    assert.ok(t.canStand(p.x,p.y,Cave.PLAYER_RADIUS));assert.equal(p.mantleFrame.progress,1);
@@ -289,7 +292,7 @@ test('baú fechado serve de apoio, salto e saída voltam à gravidade normal',()
  let opened=false;const s={x:0,y:0,h:20,hx:11,hz:9,valid:()=>!opened};
  const p={x:0,y:-22,airY:0,jump:0,airborne:false,jumpV:0};
  const dest=M.findObject(p,0,1,t,[s]);assert.ok(dest);assert.equal(M.findObject(p,0,-1,t,[s]),null);
- assert.ok(M.begin(p,dest,clips,Cave.LEVEL));while(p.mantle)M.advance(p,1/60);
+ assert.ok(M.begin(p,dest,clips,Cave.LEVEL,mantleFixture));for(let i=0;p.mantle&&i<200;i++)M.advance(p,1/60);assert.ok(!p.mantle);
  assert.equal(p.support,s);assert.equal(p.airY,20);
  for(let i=0;i<10;i++)M.move(p,0,0,1/60,t,Cave);
  assert.equal(p.airY,20);assert.ok(Cave.startJump(p,20));
@@ -310,4 +313,15 @@ test('câmera testa paredes e rampas sem amostragem e passagem rasa não reinici
  const p=pnt(r.length*.01,-3);p.airY=t.at(p.x,p.y);p.jump=0;p.airborne=false;p.jumpV=0;
  const dx=r.axis==='x'?0:1,dz=r.axis==='x'?1:0;
  for(let i=0;i<16;i++){t.walkPlayer(p,dx*2,dz*2);const land=t.advancePlayer(p,1/60);assert.equal(land,null);assert.equal(p.airborne,false)}
+});
+
+test('colisão da escalada detecta interseção de triângulo mesmo com vértices fora da pedra',()=>{
+ const M=require('../game/mantle');
+ // Vértice baixo está fora da parede; vértice alto está acima do topo.
+ // A aresta diagonal ainda cruza a face abaixo do topo.
+ const pose={meshes:[{vertices:new Float32Array([0,0,-4,0,12,4,1,12,4]),edges:new Uint32Array([0,1,1,2,2,0])}]};
+ const edge={low:{h:0,t:0,n:0},high:{h:10,t:0,n:0}};
+ assert.equal(M.requiredUpper(pose,edge.high,0,0),4);
+ const fit=M.constrain(pose,edge,0,0,0,.1);
+ assert.ok(fit.d<0);assert.ok(M.requiredUpper(pose,edge.high,0,fit.d)<=fit.h+.071);
 });

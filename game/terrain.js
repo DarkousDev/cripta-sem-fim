@@ -219,6 +219,34 @@
    }
    return Math.abs(h-h1)<1.25;
   }
+  // Uma escalada precisa de duas superfícies contínuas junto à quina.
+  // A região é só uma validação do apoio da animação: não muda a colisão
+  // de caminhada. Verifica todos os recortes exatos da malha procedural.
+  function mantlePatch(ex,ez,nx,nz,back,front,width){
+   const plane=sign=>{
+    const x=ex+nx*sign*.01,z=ez+nz*sign*.01,s=surface(x,z);
+    const h=elevation(s,ex,ez),g=s.axis?s.dir*s.rise/s.length:0;
+    const gx=s.axis==='x'?g:0,gz=s.axis==='z'?g:0;
+    return {h,t:gx*nz-gz*nx,n:gx*nx+gz*nz,gx,gz};
+   };
+   const low=plane(-1),high=plane(1);
+   if(high.h-low.h<5)return null;
+   function matches(a,b,pl){
+    const x0=Math.min(ex+nx*a,ex+nx*b)-Math.abs(nz)*width,x1=Math.max(ex+nx*a,ex+nx*b)+Math.abs(nz)*width;
+    const z0=Math.min(ez+nz*a,ez+nz*b)-Math.abs(nx)*width,z1=Math.max(ez+nz*a,ez+nz*b)+Math.abs(nx)*width;
+    if(!inside(x0,z0)||!inside(x1,z1))return false;
+    const xs=[x0,...xx.filter(x=>x>x0&&x<x1),x1],zs=[z0,...zz.filter(z=>z>z0&&z<z1),z1];
+    for(let i=1;i<xs.length;i++)for(let j=1;j<zs.length;j++){
+     const q=surface((xs[i]+xs[i-1])/2,(zs[j]+zs[j-1])/2);
+     for(const x of [xs[i-1],xs[i]])for(const z of [zs[j-1],zs[j]]){
+      if(Math.abs(elevation(q,x,z)-(pl.h+pl.gx*(x-ex)+pl.gz*(z-ez)))>.08)return false;
+     }
+    }
+    return true;
+   }
+   if(!matches(-back,0,low)||!matches(0,front,high))return null;
+   return {low,high};
+  }
   // Busca somente faces reais da malha, pelo lado baixo e dentro do alcance.
   // O destino precisa ter apoio livre para o disco inteiro do jogador.
   function findLedge(p,dx,dz,reach=25,maxRise=2*LEVEL){
@@ -235,7 +263,9 @@
     if(!continuous(p.x,p.y,q.x-nx*.05,q.z-nz*.05))continue;
     if(!continuous(q.x+nx*.05,q.z+nz*.05,x,y))continue;
     if(playerContacts(x,y,h).length)continue;
-    if(!best||distance<best.distance)best={x,y,h,nx,nz,distance,edgeX:q.x,edgeY:q.z};
+    const patch=mantlePatch(q.x,q.z,nx,nz,reach+24,depth+24,22);
+    if(!patch)continue;
+    if(!best||distance<best.distance)best={x,y,h,nx,nz,distance,edgeX:q.x,edgeY:q.z,edgeH:top,low:patch.low,high:patch.high};
    }
    return best;
   }

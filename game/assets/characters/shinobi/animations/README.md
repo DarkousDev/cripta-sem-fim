@@ -40,3 +40,21 @@ o clip de 2 m é selecionado. A altura e o deslocamento são adaptados ao
 apoio real, com duração de 1,15 s ou 1,95 s. Os objetos de topo sólido
 atuais são baús fechados em chão plano; jarros continuam quebráveis.
 Sem uma face e um destino livres, Espaço conserva o salto normal.
+
+## Apoio na quina e colisão da escalada
+
+A translação do FBX é uma referência, não a autorização para atravessar a
+parede. A face e o plano superior são extraídos da malha do terreno; só
+há escalada quando existem faces e apoio suficientes para os membros.
+O mixer é avaliado antes da movimentação. A posição da palma na pose
+real determina o apoio na borda superior, com IK de dois segmentos
+durante o contato. No clip alto a mão direita solta antes da esquerda.
+
+O solver testa os vértices e as arestas dos triângulos da malha animada
+contra os planos inferior e superior e a face vertical. Um triângulo
+que corta a parede é detectado mesmo quando seus vértices isolados
+estão fora dela. A raiz só pode avançar quando a parte do corpo que
+cruza a face está acima do topo; pequenas correções de altura e um
+limite de avanço evitam repulsões e saltos horizontais. O teste usa
+coordenadas locais e funciona em qualquer direção, inclusive rampas
+laterais inclinadas. O raio de caminhada permanece 12 unidades.
