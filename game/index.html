@@ -54,6 +54,8 @@ window.__threeReady.catch(error => {
 });
 </script>
 <script src="assets/characters/shinobi/placeholder.js"></script>
+<script src="physics/cannon.min.js"></script>
+<script src="physics/ragdoll.js"></script>
 <script src="character.js"></script>
 <script src="terrain.js"></script>
 <script src="combat.js"></script>
@@ -208,7 +210,7 @@ function update(dt){
   const radius=Math.max(14,e.r),goal=terrain.route(e,p,radius),a=Math.atan2(goal.y-e.y,goal.x-e.x),d=Math.min(e.v*dt,Math.hypot(goal.x-e.x,goal.y-e.y));
   if(d>.001)e.travelFace=Math.atan2(goal.x-e.x,goal.y-e.y);
   walk(e,Math.cos(a)*d,Math.sin(a)*d,radius);e.hit-=dt;
-  if(e.hp>0&&p.inv<=0&&playerDistance(e.x,e.y)<e.r+(e.boss=='LINGUAZINHA'?55:11)){p.hp-=(e.boss?25:e.elite?9*1.3:9)*(1-stat.arm());p.inv=.6}
+  if(e.hp>0&&p.inv<=0&&playerDistance(e.x,e.y)<e.r+(e.boss=='LINGUAZINHA'?55:11)){p.hp-=(e.boss?25:e.elite?9*1.3:9)*(1-stat.arm());p.inv=.6;if(p.hp<=0){const n=Math.hypot(p.x-e.x,p.y-e.y)||1;p.deathImpulse=[(p.x-e.x)/n*32,4,(p.y-e.y)/n*32]}}
  }
  if(staffSpin&&Combat.advanceStaff(staffSpin,dt,{x:p.x,y:p.y,height:playerHeight()+24},foes,
   (e,x,y,h)=>enemyAtHeight(e,h)&&terrain.clearAtHeight(x,y,e.x,e.y,h),hurt))staffSpin=null;
@@ -240,7 +242,7 @@ function update(dt){
  let nearby=null,nearD=75;for(const ch of chests){if(ch.opened)continue;const d=playerDistance(ch.x,ch.y);if(d<nearD){nearD=d;nearby=ch}}
  if(keys.e&&nearby){keys.e=0;openChest(nearby)}
  fx.forEach(f=>f.t-=dt);fx=fx.filter(f=>f.t>0);
- if(p.hp<=0){p.hp=0;state='over';screen('Você caiu',`Sobreviveu ${clock()}, nível ${p.lvl}, ${kills} abates.`,[['Jogar de novo',start],['Menu principal',mainMenu]])}
+ if(p.hp<=0){p.hp=0;state='dying';p.deathTime=0;keys={};touch=null;menu.hidden=true}
  else if(p.xp>=p.need){p.xp-=p.need;p.lvl++;p.need=Math.round(p.need*1.22+3);levelUp()}
 }
 const clock=()=>`${String(t/60|0).padStart(2,'0')}:${String(t%60|0).padStart(2,'0')}`;
@@ -335,6 +337,22 @@ function onGround(object,x,y,rotation=0,offset=0){
  object.quaternion.setFromUnitVectors(terrainUp,surfaceNormal);
  yawQ.setFromAxisAngle(terrainUp,rotation);object.quaternion.multiply(yawQ);
 }
+// Aproxima os props sólidos para o ragdoll; o movimento vivo e a coleta
+// continuam exatamente como antes. Calculado uma única vez por morte.
+function deathProps(){
+ const makeBounds=(model,fallback)=>model?new THREE.Box3().setFromObject(model):new THREE.Box3(new THREE.Vector3(...fallback[0]),new THREE.Vector3(...fallback[1]));
+ const chestBox=makeBounds(chestModel,[[-13.5,0,-10.5],[13.5,17,10.5]]),jarBox=makeBounds(jarModel,[[-5.85,0,-5.85],[5.85,12.7,5.85]]);
+ const pose=new THREE.Object3D(),out=[];
+ function addProp(o,box,type,angle){
+  if(Math.hypot(o.x-p.x,o.y-p.y)>420)return;
+  onGround(pose,o.x,o.y,angle,.5);
+  const center=box.getCenter(new THREE.Vector3()).applyQuaternion(pose.quaternion).add(pose.position);
+  out.push({type,position:center.toArray(),rotation:pose.quaternion.toArray(),size:box.getSize(new THREE.Vector3()).toArray()});
+ }
+ for(const ch of chests)if(!ch.opened)addProp(ch,chestBox,'chest',Math.sin(t*1.2+ch.x)*.05);
+ for(const j of jars)if(!j.broken)addProp(j,jarBox,'jar',Math.sin(t*1.8+j.x)*.12);
+ return out;
+}
 // Sombra de contato leve: deixa clara a posição do jogador também durante o salto.
 const shadowCanvas=document.createElement('canvas');shadowCanvas.width=shadowCanvas.height=64;
 const sh=shadowCanvas.getContext('2d'),gradient=sh.createRadialGradient(32,32,1,32,32,32);
@@ -351,14 +369,14 @@ const MAKE={
  katana:()=>Combat.katanaMesh(THREE)};
 let lx=0,ly=0,face=0,yaw=Math.PI,look=null;
 function cameraFollow(){
- const x=p.x,y=p.y,base=Math.max(ground(x,y),playerHeight()-18),fx=Math.sin(yaw),fz=Math.cos(yaw);
+ const corpse=riggedHero?.physicsCenter,x=corpse?corpse[0]:p.x,y=corpse?corpse[2]:p.y,base=Math.max(ground(x,y),corpse?corpse[1]-12:playerHeight()-18),fx=Math.sin(yaw),fz=Math.cos(yaw);
  // Perto de um paredão, aproxima a câmera pelo lado do jogador em vez de atravessá-lo.
- let distance=355;
- for(let d=32;d<=355;d+=12){const gx=terrain.bound(x-fx*d,42),gz=terrain.bound(y-fz*d,42);if(ground(gx,gz)>base+72){distance=Math.max(24,d-25);break}}
+ let distance=corpse?235:355;
+ for(let d=32;d<=distance;d+=12){const gx=terrain.bound(x-fx*d,42),gz=terrain.bound(y-fz*d,42);if(ground(gx,gz)>base+72){distance=Math.max(24,d-25);break}}
  const cx=terrain.bound(x-fx*distance,42),cz=terrain.bound(y-fz*distance,42);
- let cy=Math.max(base+265,ground(cx,cz)+115);
+ let cy=Math.max(base+(corpse?165:265),ground(cx,cz)+115);
  for(let i=1;i<8;i++){const k=i/8,g=ground(x+(cx-x)*k,y+(cz-y)*k);cy=Math.max(cy,Math.min(base+390,base+28+(g+20-(base+28))/k))}
- cam.position.set(cx,cy,cz);cam.lookAt(terrain.bound(x+fx*53,10),base+27+Math.min(p.jump,18)*.23,terrain.bound(y+fz*53,10));
+ cam.position.set(cx,cy,cz);if(corpse)cam.lookAt(x,corpse[1],y);else cam.lookAt(terrain.bound(x+fx*53,10),base+27+Math.min(p.jump,18)*.23,terrain.bound(y+fz*53,10));
 }
 function areaDecal(){
  const geo=new THREE.RingGeometry(0,1,40,6).rotateX(-Math.PI/2),o=new THREE.Mesh(geo,glow('#fff'));
@@ -386,10 +404,16 @@ function drawMap(){
 function draw(dt){
  for(const k in pools){pools[k].n=0;pools[k].list.forEach(o=>o.visible=false)}
  if(!p){if(riggedHero)riggedHero.update(dt,false,false,false);done(bones,0);done(elites,0);done(gemMesh,0);done(goldMesh,0);cam.position.set(0,180,275);cam.lookAt(0,20,0);hero.position.set(0,ground(0,0),0);hero.visible=true;onGround(playerShadow,0,0,0,1.6);R.render(scene,cam);return}
- const movement=Math.hypot(p.x-lx,p.y-ly),moving=movement>.3;if(riggedHero)riggedHero.update(dt,moving,p.airborne||p.jump>0,p.hp<=0,p.jumpV,{height:p.jump,speedRatio:movement/Math.max(.001,dt*150*(1+.08*lv(p.it,'bota'))),landing:p.pendingLanding});else animate(moving);p.pendingLanding=null;
- if(moving)face=Math.atan2(p.x-lx,p.y-ly);lx=p.x;ly=p.y;
- hero.position.set(p.x,playerHeight(),p.y);hero.rotation.y=face;hero.visible=p.inv<=0||!!(p.inv*12&1);
- onGround(playerShadow,p.x,p.y,0,1.6);playerShadow.material.opacity=Math.max(.12,1-p.jump*.012);cameraFollow();
+ const mx=p.x-lx,mz=p.y-ly,movement=Math.hypot(mx,mz),moving=movement>.3;
+ if(moving)face=Math.atan2(mx,mz);lx=p.x;ly=p.y;
+ hero.position.set(p.x,playerHeight(),p.y);hero.rotation.y=face;hero.visible=p.hp<=0||p.inv<=0||!!(p.inv*12&1);
+ if(riggedHero)riggedHero.update(dt,moving,p.airborne||p.jump>0,p.hp<=0,p.jumpV,{
+  height:p.jump,speedRatio:movement/Math.max(.001,dt*150*(1+.08*lv(p.it,'bota'))),landing:p.pendingLanding,
+  terrain,props:p.hp<=0&&!riggedHero.physicsCenter?(p.deathProps??=deathProps()):undefined,velocity:[mx/Math.max(.001,dt),p.jumpV,mz/Math.max(.001,dt)],
+  impulse:p.deathImpulse||[-Math.sin(face)*22,2,-Math.cos(face)*22]
+ });else animate(moving);
+ p.pendingLanding=null;
+ const corpse=riggedHero?.physicsCenter;onGround(playerShadow,corpse?corpse[0]:p.x,corpse?corpse[2]:p.y,0,1.6);playerShadow.material.opacity=corpse?Math.max(.12,1-Math.max(0,corpse[1]-ground(corpse[0],corpse[2]))*.012):Math.max(.12,1-p.jump*.012);cameraFollow();
  let a=0,b=0;
  for(const e of foes){
   const s=e.boss?2.8:e.r/13*(e.elite?1.05:1.1),phase=t*(e.elite?9:7.2)+e.x*.031+e.y*.017,ry=(e.travelFace??Math.atan2(p.x-e.x,p.y-e.y))+Math.sin(phase*.5)*.055,bob=Math.abs(Math.sin(phase))* (e.boss?5:4.5);
@@ -431,13 +455,21 @@ addEventListener('blur',()=>{keys={};touch=null});
 cv.onpointerdown=e=>{cv.setPointerCapture(e.pointerId);const o={id:e.pointerId,sx:e.clientX,sy:e.clientY,x:e.clientX,y:e.clientY};if(e.pointerType!='mouse'&&e.clientX<W/2)touch=o;else look=o};
 cv.onpointermove=e=>{if(touch&&touch.id==e.pointerId){touch.x=e.clientX;touch.y=e.clientY}if(look&&look.id==e.pointerId){yaw-=(e.clientX-look.x)*.007;look.x=e.clientX}};
 cv.onpointerup=cv.onpointercancel=e=>{if(touch&&touch.id==e.pointerId)touch=null;if(look&&look.id==e.pointerId)look=null};
-function loop(now){const dt=Math.min(.05,(now-last)/1000);last=now;if(state=='play')update(dt);draw(state==='play'||state==='menu'||state==='over'?dt:0);requestAnimationFrame(loop)}
+function loop(now){const dt=Math.min(.05,(now-last)/1000);last=now;if(state=='play')update(dt);
+ if(state==='dying'){
+  p.deathTime+=dt;
+  // Breve janela para ver a queda do corpo antes da tela de derrota.
+  if(p.deathTime>=1.35+Math.min(1.25,Math.sqrt(2*Math.max(0,p.jump)/341))||!riggedHero?.physicsReady){
+   state='over';screen('Você caiu',`Sobreviveu ${clock()}, nível ${p.lvl}, ${kills} abates.`,[['Jogar de novo',start],['Menu principal',mainMenu]])
+  }
+ }
+ draw(state==='play'||state==='menu'||state==='dying'||state==='over'?dt:0);requestAnimationFrame(loop)}
 const link=(u,n)=>`<a style="color:#7fd1c1" href="${u}" target="_blank" rel="noopener">${n}</a>`;
 const back=['Voltar',()=>mainMenu()];
-function mainMenu(){state='menu';p=null;warn=0;$('warn').textContent='';$('top').hidden=true;$('minimap').hidden=true;
+function mainMenu(){if(riggedHero)riggedHero.reset();state='menu';p=null;warn=0;$('warn').textContent='';$('top').hidden=true;$('minimap').hidden=true;
  screen('Cripta sem Fim','Sobreviva o máximo que puder',[['Jogar',start],['Como jogar',howTo],['Créditos',credits]])}
 function howTo(){screen('Como jogar','Você só se move: as armas miram e atacam sozinhas.<br><br><b>PC:</b> WASD anda; Espaço pula; E abre baús próximos; arraste o mouse, ou use Q, R e setas ← →, para girar a câmera. Esc pausa.<br><b>Celular:</b> lado esquerdo anda, lado direito gira.<br><br>Explore os grandes setores planos em quatro níveis. Use as rampas para subir entre os níveis. Você também pode descer pelas rampas ou cair das bordas.<br><br>Colete XP. Ao subir de nível escolha armas ou anéis; itens de upgrade vêm dos baús. Baús custam 25 ouros e ficam 60% mais caros a cada abertura. Jarros dão 20–50 de ouro ou XP.<br>Hordas nos minutos 4 e 10. Bocarrinha no 7 e Linguazinha no 14.',[back])}
-function credits(){screen('Créditos',`<b>Ideia e design do jogo</b><br>Kevin Campos Silva<br><br><b>Programação</b><br>feita com o Claude (IA da Anthropic)<br><br><b>Modelo atual</b><br>AnimMan e corrida — arquivo Correr.fbx fornecido pelo proprietário do projeto<br><br><b>Samurai de reserva</b><br>${link('https://sketchfab.com/3d-models/low-poly-samurai-c-sucker-punch-f80709bf9e4f442e98ee1eb233c584dd','Low-Poly Samurai C (Sucker Punch)')}<br>por ${link('https://sketchfab.com/DavidA3D','DavidA3D')}<br>Licença ${link('https://creativecommons.org/licenses/by-nc/4.0/','CC BY-NC 4.0')}<br>Adaptado: pernas separadas para animação, cores e tamanho ajustados<br><br><b>Motor 3D</b><br>${link('https://threejs.org','three.js')} (licença MIT)<br><br><small>Versão de testes, sem fins comerciais.</small>`,[back])}
+function credits(){screen('Créditos',`<b>Ideia e design do jogo</b><br>Kevin Campos Silva<br><br><b>Programação</b><br>feita com o Claude (IA da Anthropic)<br><br><b>Modelo atual</b><br>AnimMan e corrida — arquivo Correr.fbx fornecido pelo proprietário do projeto<br><br><b>Samurai de reserva</b><br>${link('https://sketchfab.com/3d-models/low-poly-samurai-c-sucker-punch-f80709bf9e4f442e98ee1eb233c584dd','Low-Poly Samurai C (Sucker Punch)')}<br>por ${link('https://sketchfab.com/DavidA3D','DavidA3D')}<br>Licença ${link('https://creativecommons.org/licenses/by-nc/4.0/','CC BY-NC 4.0')}<br>Adaptado: pernas separadas para animação, cores e tamanho ajustados<br><br><b>Motor 3D</b><br>${link('https://threejs.org','three.js')} (licença MIT)<br>cannon-es 0.20.0 — física (MIT)<br><br><small>Versão de testes, sem fins comerciais.</small>`,[back])}
 mainMenu();
 requestAnimationFrame(loop);
 }).catch(error => {

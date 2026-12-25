@@ -37,6 +37,15 @@ window.loadShinobi=async (THREE,loader)=>{
  const bounds=visualBounds(),center=bounds.getCenter(new THREE.Vector3());
  model.position.x-=center.x;model.position.y-=bounds.min.y;model.position.z-=center.z;
  model.updateMatrixWorld(true);
+ // Física opcional: se o arquivo ou solver falhar, mantenha o rig animado.
+ let ragdoll=null,physicsFailed=false;
+ if(config.physics&&window.CriptaRagdoll){
+  try{
+   const response=await fetch(local(config.physics));
+   if(!response.ok)throw Error('PhysicsAsset indisponível');
+   ragdoll=window.CriptaRagdoll.create(THREE,model,await response.json());
+  }catch(e){console.warn('Física do personagem indisponível:',e);}
+ }
  const mixer=new THREE.AnimationMixer(model),actions={},playback={},loaded=new Map();
  for(const [state,spec] of Object.entries(config.animations||{})){
   if(!spec)continue;
@@ -114,13 +123,27 @@ window.loadShinobi=async (THREE,loader)=>{
  }
  mixer.addEventListener('finished',e=>{if(e.action===active&&['land','landHeavy'].includes(activeName))landing=false;});
  play('idle');mixer.update(0);
- return {root,get animationState(){return activeName;},get landingOverlay(){return overlayName;},
-  reset(){clearOverlay();mixer.stopAllAction();active=null;activeName=null;air=launched=landing=dead=false;moveAge=0;lastFoot='RF';play('idle');mixer.update(0);},
+ return {root,get animationState(){return ragdoll?.active?'ragdoll':activeName;},get landingOverlay(){return overlayName;},
+  get physicsReady(){return !!ragdoll;},get physicsState(){return ragdoll?.stats()||null;},get physicsCenter(){return ragdoll?.center||null;},
+  reset(){ragdoll?.reset();physicsFailed=false;clearOverlay();mixer.stopAllAction();active=null;activeName=null;air=launched=landing=dead=false;moveAge=0;lastFoot='RF';play('idle');mixer.update(0);},
   update(dt,moving,jumping,died,verticalVelocity,info={}){
    const step=Math.max(0,Math.min(.1,dt||0)),v=Number.isFinite(verticalVelocity)?verticalVelocity:0,height=Number.isFinite(info.height)?info.height:0;
-   if(died){if(!dead){clearOverlay();dead=true;landing=false;play('death');}}
+   if(died){
+    if(ragdoll&&!physicsFailed&&info.terrain){
+     try{
+      if(!ragdoll.active){
+       // Não pare o mixer aqui: stopAllAction restaura a pose de repouso.
+       // A simulação inicia exatamente do último frame da animação.
+       dead=true;landing=false;overlayName=null;
+       ragdoll.begin(info.terrain,{velocity:info.velocity,impulse:info.impulse,props:info.props,unit:30});
+      }
+      ragdoll.update(step);return;
+     }catch(e){ragdoll.reset();physicsFailed=true;dead=false;console.warn('Ragdoll interrompido:',e);}
+    }
+    if(!dead){clearOverlay();dead=true;landing=false;play('death');}
+   }
    else{
-    if(dead){clearOverlay();mixer.stopAllAction();active=null;activeName=null;dead=false;air=false;launched=false;moveAge=0;}
+    if(dead){ragdoll?.reset();physicsFailed=false;clearOverlay();mixer.stopAllAction();active=null;activeName=null;dead=false;air=false;launched=false;moveAge=0;}
     if(!jumping&&(air||info.landing)){
      const impact=info.landing||{},heavy=(impact.drop||0)>=rules.heavyDrop||(impact.impactSpeed||0)>=rules.heavySpeed;
      const full=heavy&&actions.landHeavy?'landHeavy':'land',layer=heavy?'landHeavyAdditive':'landAdditive';

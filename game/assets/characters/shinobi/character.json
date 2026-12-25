@@ -95,5 +95,6 @@
     "flailHeight": 40,
     "heavyDrop": 60,
     "heavySpeed": 210
-  }
+  },
+  "physics": "physics.json"
 }
