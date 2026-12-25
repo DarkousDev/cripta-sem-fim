@@ -38,52 +38,121 @@ window.loadShinobi=async (THREE,loader)=>{
  model.position.x-=center.x;model.position.y-=bounds.min.y;model.position.z-=center.z;
  model.updateMatrixWorld(true);
  const mixer=new THREE.AnimationMixer(model),actions={},playback={},loaded=new Map();
- for(const state of ['idle','run','jump','fall','land','death']){
-  const spec=config.animations?.[state];
+ for(const [state,spec] of Object.entries(config.animations||{})){
   if(!spec)continue;
   let clips=gltf.animations,name=typeof spec==='string'?spec:spec.clip;
   if(typeof spec==='object'&&spec.file){
    if(!loaded.has(spec.file))loaded.set(spec.file,loader.loadAsync(local(spec.file)));
    clips=(await loaded.get(spec.file)).animations;
   }
-  const clip=clips.find(c=>c.name.toLowerCase()===String(name).toLowerCase())||(!name&&clips.length===1?clips[0]:null);
-  if(!clip||!clip.tracks.length)throw new Error('Animação não encontrada: '+state);
-  for(const track of clip.tracks){
+  const source=clips.find(c=>c.name.toLowerCase()===String(name).toLowerCase())||(!name&&clips.length===1?clips[0]:null);
+  if(!source||!source.tracks.length)throw new Error('Animação não encontrada: '+state);
+  for(const track of source.tracks){
    const parsed=THREE.PropertyBinding.parseTrackName(track.name);
    if(!THREE.PropertyBinding.findNode(model,parsed.nodeName))throw new Error('Rig incompatível com '+state+': '+track.name);
   }
-  actions[state]=mixer.clipAction(clip.clone());
+  const clip=source.clone(),additive=!!spec.additive;
+  if(additive){
+   // O FBX "Additive" contém poses completas (não deltas). Use a pose
+   // recuperada do último frame como referência e apenas rotações do
+   // tronco/cabeça/braços; pernas e raiz continuam sob a corrida.
+   clip.tracks=clip.tracks.filter(t=>/^(?:head|(?:spine_|neck_|clavicle_|upperarm_|lowerarm_|hand_|index_|middle_|ring_|pinky_|thumb_)[^.]*)\.quaternion$/.test(t.name));
+   if(!clip.tracks.length)throw new Error('Animação aditiva sem trilhas: '+state);
+   THREE.AnimationUtils.makeClipAdditive(clip,Math.round(clip.duration*30),clip,30);
+  }
+  actions[state]=mixer.clipAction(clip);
   const seconds=typeof spec==='object'?Number(spec.seconds):0;
   playback[state]=Number.isFinite(seconds)&&seconds>0?clip.duration/seconds:1;
-  if(['jump','fall','land','death'].includes(state)){actions[state].setLoop(THREE.LoopOnce,1);actions[state].clampWhenFinished=true;}
+  const looping=spec.loop??['idle','run','jumpLoop','fall','fallFast','flail'].includes(state);
+  if(!looping){actions[state].setLoop(THREE.LoopOnce,1);actions[state].clampWhenFinished=true;}
  }
  if(!actions.idle||!actions.run)throw new Error('Configure pelo menos idle e run');
- let active=null,air=false,landing=false,dead=false;
- function play(name){
+ let active=null,activeName=null,air=false,launched=false,landing=false,dead=false,moveAge=0,lastFoot='RF',overlay=null,overlayName=null,overlayTime=0,overlayDuration=0;
+ const footL=model.getObjectByName('foot_l'),footR=model.getObjectByName('foot_r'),left=new THREE.Vector3(),right=new THREE.Vector3();
+ const rules={walkRatio:.72,runLead:.18,apexVelocity:15,fallVelocity:-55,fastVelocity:-175,flailVelocity:-255,flailHeight:40,heavyDrop:60,heavySpeed:210,...config.airRules};
+ function play(name,fade=.10){
   const resolved=actions[name]?name:'idle',next=actions[resolved];
   if(next===active)return;
   const previous=active;
-  if(previous)previous.fadeOut(.12);
+  if(previous)previous.fadeOut(fade);
   next.reset().setEffectiveWeight(1).setEffectiveTimeScale(playback[resolved]);
-  if(previous)next.fadeIn(.12);
-  next.play();active=next;
+  if(previous)next.fadeIn(fade);
+  next.play();active=next;activeName=resolved;
  }
- mixer.addEventListener('finished',e=>{if(e.action===actions.land)landing=false;});
- play('idle');mixer.update(0);
- return {root,reset(){mixer.stopAllAction();active=null;air=landing=dead=false;play('idle');mixer.update(0);},update(dt,moving,jumping,died,verticalVelocity){
-  if(died){if(!dead){dead=true;landing=false;play('death');}}
-  else{
-   if(dead){mixer.stopAllAction();active=null;dead=false;air=false;}
-   if(air&&!jumping&&actions.land){landing=true;play('land');}
-   if(jumping){
-    landing=false;
-    // Escolhe a fase aérea na entrada: pulo iniciado pelo jogador ou queda
-    // da borda. Mantém a ação até o contato real com o chão.
-    if(!air||!active)play(actions.fall&&Number.isFinite(verticalVelocity)&&verticalVelocity<=0?'fall':actions.jump?'jump':moving?'run':'idle');
-   }
-   else if(!landing)play(moving?'run':'idle');
-   air=jumping;
+ function clearOverlay(){
+  if(overlay)overlay.stop();
+  overlay=null;overlayName=null;overlayTime=overlayDuration=0;
+ }
+ function startOverlay(name){
+  clearOverlay();
+  if(!actions[name])return false;
+  overlay=actions[name];overlayName=name;overlayTime=0;
+  overlayDuration=overlay.getClip().duration/playback[name];
+  overlay.reset().setEffectiveWeight(0).setEffectiveTimeScale(playback[name]).play();
+  return true;
+ }
+ function chooseFoot(){
+  let side=lastFoot==='LF'?'RF':'LF';
+  if(footL&&footR){
+   footL.getWorldPosition(left);footR.getWorldPosition(right);
+   // A primeira pose de LF/RF apoia respectivamente o pé esquerdo/direito.
+   if(Math.abs(left.y-right.y)>.015)side=left.y<right.y?'LF':'RF';
   }
-  mixer.update(Math.max(0,Math.min(.1,dt||0)));
- }};
+  lastFoot=side;return side;
+ }
+ function takeoff(moving,info){
+  if(!moving)return 'jump';
+  const ratio=Number.isFinite(info.speedRatio)?info.speedRatio:1;
+  const gait=ratio<rules.walkRatio||moveAge<rules.runLead?'Walk':'Run';
+  const name='jump'+gait+chooseFoot();
+  return actions[name]?name:'jump';
+ }
+ function descending(v,height){
+  if(actions.flail&&(activeName==='flail'||(v<=rules.flailVelocity&&height>rules.flailHeight)))return 'flail';
+  if(actions.fallFast&&v<=rules.fastVelocity)return 'fallFast';
+  return actions.fall?'fall':actions.jump?'jump':'idle';
+ }
+ mixer.addEventListener('finished',e=>{if(e.action===active&&['land','landHeavy'].includes(activeName))landing=false;});
+ play('idle');mixer.update(0);
+ return {root,get animationState(){return activeName;},get landingOverlay(){return overlayName;},
+  reset(){clearOverlay();mixer.stopAllAction();active=null;activeName=null;air=launched=landing=dead=false;moveAge=0;lastFoot='RF';play('idle');mixer.update(0);},
+  update(dt,moving,jumping,died,verticalVelocity,info={}){
+   const step=Math.max(0,Math.min(.1,dt||0)),v=Number.isFinite(verticalVelocity)?verticalVelocity:0,height=Number.isFinite(info.height)?info.height:0;
+   if(died){if(!dead){clearOverlay();dead=true;landing=false;play('death');}}
+   else{
+    if(dead){clearOverlay();mixer.stopAllAction();active=null;activeName=null;dead=false;air=false;launched=false;moveAge=0;}
+    if(!jumping&&(air||info.landing)){
+     const impact=info.landing||{},heavy=(impact.drop||0)>=rules.heavyDrop||(impact.impactSpeed||0)>=rules.heavySpeed;
+     const full=heavy&&actions.landHeavy?'landHeavy':'land',layer=heavy?'landHeavyAdditive':'landAdditive';
+     clearOverlay();landing=false;launched=false;moveAge=0;
+     // Em movimento, mantenha o ciclo das pernas; a camada aditiva
+     // reage ao impacto sem fazer o personagem deslizar em pose parada.
+     if(moving&&startOverlay(layer))play('run',.07);
+     else if(actions[full]){landing=true;play(full,.07);}
+    }
+    if(jumping){
+     if(!air||!active){
+      clearOverlay();landing=false;launched=v>0;
+      play(launched?takeoff(moving,info):descending(v,height),.08);
+     }else if(launched&&v>rules.apexVelocity&&(activeName==='jump'||activeName?.startsWith('jumpWalk')||activeName?.startsWith('jumpRun'))){
+      // Impulso único durante a subida, nunca reiniciado em cada frame.
+     }else if(launched&&v>=rules.fallVelocity&&actions.jumpLoop)play('jumpLoop',.09);
+     else play(descending(v,height),.09);
+    }else{
+     if(!landing)play(moving?'run':'idle');
+     moveAge=moving?moveAge+step:0;
+    }
+    air=jumping;
+   }
+   if(overlay){
+    overlayTime+=step;
+    if(overlayTime>=overlayDuration)clearOverlay();
+    else{
+     const envelope=Math.min(1,overlayTime/.055,(overlayDuration-overlayTime)/.12);
+     overlay.setEffectiveWeight(Math.max(0,envelope)*(overlayName==='landHeavyAdditive'?.9:.75));
+    }
+   }
+   mixer.update(step);
+  }
+ };
 };

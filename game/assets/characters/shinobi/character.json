@@ -8,17 +8,92 @@
     "jump": {
       "file": "animations/jump.glb",
       "clip": "JumpWalk_Air",
-      "seconds": 0.76
+      "seconds": 0.36
+    },
+    "jumpWalkLF": {
+      "file": "animations/takeoff.glb",
+      "clip": "ALS_N_JumpWalk_LF",
+      "loop": false,
+      "seconds": 0.35
+    },
+    "jumpWalkRF": {
+      "file": "animations/takeoff.glb",
+      "clip": "ALS_N_JumpWalk_RF",
+      "loop": false,
+      "seconds": 0.35
+    },
+    "jumpRunLF": {
+      "file": "animations/takeoff.glb",
+      "clip": "ALS_N_JumpRun_LF",
+      "loop": false,
+      "seconds": 0.35
+    },
+    "jumpRunRF": {
+      "file": "animations/takeoff.glb",
+      "clip": "ALS_N_JumpRun_RF",
+      "loop": false,
+      "seconds": 0.35
+    },
+    "jumpLoop": {
+      "file": "animations/airborne.glb",
+      "clip": "ALS_N_JumpLoop",
+      "loop": true,
+      "seconds": 0.58
     },
     "fall": {
-      "file": "animations/jump.glb",
-      "clip": "JumpWalk_Fall",
-      "seconds": 0.43
+      "file": "animations/airborne.glb",
+      "clip": "ALS_N_FallLoop",
+      "loop": true,
+      "seconds": 0.83
+    },
+    "fallFast": {
+      "file": "animations/airborne.glb",
+      "clip": "ALS_N_FallLoop_Fast",
+      "loop": true,
+      "seconds": 0.65
+    },
+    "flail": {
+      "file": "animations/airborne.glb",
+      "clip": "ALS_Flail",
+      "loop": true,
+      "seconds": 0.62
     },
     "land": {
-      "file": "animations/jump.glb",
-      "clip": "JumpWalk_Land",
-      "seconds": 0.4
+      "file": "animations/landing.glb",
+      "clip": "ALS_N_Land_Light",
+      "loop": false,
+      "seconds": 0.46
+    },
+    "landHeavy": {
+      "file": "animations/landing.glb",
+      "clip": "ALS_N_Land_Heavy",
+      "loop": false,
+      "seconds": 0.75
+    },
+    "landAdditive": {
+      "file": "animations/landing.glb",
+      "clip": "ALS_N_Land_Light_Additive",
+      "loop": false,
+      "seconds": 0.46,
+      "additive": true
+    },
+    "landHeavyAdditive": {
+      "file": "animations/landing.glb",
+      "clip": "ALS_N_Land_Heavy_Additive",
+      "loop": false,
+      "seconds": 0.75,
+      "additive": true
     }
+  },
+  "airRules": {
+    "walkRatio": 0.72,
+    "runLead": 0.18,
+    "apexVelocity": 15,
+    "fallVelocity": -55,
+    "fastVelocity": -175,
+    "flailVelocity": -255,
+    "flailHeight": 40,
+    "heavyDrop": 60,
+    "heavySpeed": 210
   }
 }

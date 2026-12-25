@@ -125,9 +125,8 @@ test('instalador DEV usa ID, nome, artefato, atalho e diretório separados da ed
  assert.equal(dev.nsis.shortcutName,'Cripta sem Fim DEV');assert.equal(stable.appId,'br.criptasemfim.desktop');
 });
 
-test('AnimMan GLB toca corrida e JumpWalk externo, sincronizado com as fases do pulo',async()=>{
+test('AnimMan GLB usa as 12 animações ALS conforme impulso, fase aérea e impacto',async()=>{
  const THREE=require('three'),game=path.resolve(__dirname,'../game');
- // The same Three r128 GLTFLoader used in the Electron renderer, with no GPU required.
  global.THREE=THREE;global.window=global;global.self=global;
  const previousFetch=global.fetch;
  try{
@@ -135,68 +134,116 @@ test('AnimMan GLB toca corrida e JumpWalk externo, sincronizado com as fases do 
   require('../game/character.js');
   const assetDir=path.join(game,'assets/characters/shinobi');
   const config=JSON.parse(await fs.readFile(path.join(assetDir,'character.json'),'utf8'));
-  const data=await fs.readFile(path.join(assetDir,config.model));
-  assert.equal(data.toString('ascii',0,4),'glTF');
-  assert.equal(data.readUInt32LE(8),data.length);
-  const loader=new THREE.GLTFLoader();
-  const gltf=await new Promise((resolve,reject)=>loader.parse(data.buffer.slice(data.byteOffset,data.byteOffset+data.byteLength),'',resolve,reject));
-  const run=gltf.animations.find(c=>c.name===config.animations.run);
+  const loader=new THREE.GLTFLoader(),parsed=new Map(),loads=[];
+  async function loadAsset(file){
+   if(!parsed.has(file)){
+    const data=await fs.readFile(path.join(assetDir,file));
+    assert.equal(data.toString('ascii',0,4),'glTF');
+    assert.equal(data.readUInt32LE(8),data.length);
+    parsed.set(file,await new Promise((resolve,reject)=>loader.parse(data.buffer.slice(data.byteOffset,data.byteOffset+data.byteLength),'',resolve,reject)));
+   }
+   return parsed.get(file);
+  }
+  const gltf=await loadAsset(config.model),run=gltf.animations.find(c=>c.name===config.animations.run);
   assert.ok(run?.duration>.5&&run.duration<.75);
-  assert.ok(run.tracks.some(t=>t.name==='thigh_l.quaternion'));
   const rootTrack=run.tracks.find(t=>t.name==='root.position');
-  if(rootTrack)assert.ok(rootTrack.values.every((x,i)=>Math.abs(x-rootTrack.values[i%3])<1e-5),'clip em seu lugar');
-  global.fetch=async()=>({ok:true,json:async()=>config});
-  const external=await fs.readFile(path.join(assetDir,config.animations.jump.file));
-  assert.equal(external.toString('ascii',0,4),'glTF');
-  const jumpGltf=await new Promise((resolve,reject)=>loader.parse(external.buffer.slice(external.byteOffset,external.byteOffset+external.byteLength),'',resolve,reject));
-  const clips={};for(const name of ['jump','fall','land']){
-   const spec=config.animations[name],clip=jumpGltf.animations.find(c=>c.name===spec.clip);
-   assert.ok(clip&&clip.tracks.length>190);
+  if(rootTrack)assert.ok(rootTrack.values.every((x,i)=>Math.abs(x-rootTrack.values[i%3])<1e-5));
+  const clips={};
+  for(const [name,spec] of Object.entries(config.animations)){
+   const g=await loadAsset(spec.file||config.model),clip=g.animations.find(c=>c.name===(spec.clip||spec));
+   assert.ok(clip&&clip.tracks.length>190,name);
    assert.ok(clip.tracks.some(t=>t.name==='thigh_l.quaternion'));
    const root=clip.tracks.find(t=>t.name==='root.position');
-   assert.ok(!root||root.values.every((x,i)=>Math.abs(x-root.values[i%3])<1e-5),'animação sem deslocamento da raiz');
+   assert.ok(!root||root.values.every((x,i)=>Math.abs(x-root.values[i%3])<1e-5),'raiz imóvel '+name);
    clips[name]=clip;
+   if(spec.file){let meshes=0;g.scene.traverse(o=>{if(o.isMesh)meshes++});assert.equal(meshes,0,'GLB sem cópia da malha');}
+   if(spec.loop){
+    for(const track of clip.tracks){
+     const n=track.getValueSize(),v=track.values;
+     if(n===4){
+      const qa=new THREE.Quaternion().fromArray(v),qb=new THREE.Quaternion().fromArray(v,v.length-n);
+      assert.ok(qa.angleTo(qb)<.035,name+' loop '+track.name);
+     }else assert.ok(Array.from(v.slice(0,n)).every((x,i)=>Math.abs(x-v[v.length-n+i])<.08),name+' loop '+track.name);
+    }
+   }
   }
-  assert.ok(Math.abs(clips.jump.duration-1)<.02&&Math.abs(clips.land.duration-.7)<.02);
-  const loads=[];
-  const rig=await global.loadShinobi(THREE,{loadAsync:async file=>{
-   loads.push(file);
-   return file.endsWith('/'+config.model)?gltf:jumpGltf;
-  }});
-  assert.equal(loads.length,2,'arquivos de animação compartilhados são carregados uma única vez');
-  function expectedPose(state,time,bone){
-   const clip=clips[state],track=clip.tracks.find(t=>t.name===bone+'.quaternion');
-   return new THREE.Quaternion().fromArray(track.createInterpolant().evaluate(time*clip.duration/config.animations[state].seconds));
+  assert.equal(Object.keys(clips).length,15);
+  global.fetch=async()=>({ok:true,json:async()=>config});
+  const rig=await global.loadShinobi(THREE,{loadAsync:async file=>{loads.push(file);return loadAsset(file.replace('assets/characters/shinobi/',''));}});
+  assert.equal(loads.length,5,'cada arquivo de animação é carregado apenas uma vez');
+  const bone=n=>rig.root.getObjectByName(n),seen=new Set();
+  const pose=(name,time,n)=>{
+   const clip=clips[name],track=clip.tracks.find(t=>t.name===n+'.quaternion'),sec=config.animations[name]?.seconds||clip.duration;
+   return new THREE.Quaternion().fromArray(track.createInterpolant().evaluate(time*clip.duration/sec%clip.duration));
+  };
+  function tick(n,moving,air,v=0,info={}){
+   for(let i=0;i<n;i++){rig.update(1/60,moving,air,false,v,i===0?info:{...info,landing:undefined});seen.add(rig.animationState);if(rig.landingOverlay)seen.add(rig.landingOverlay);}
   }
-  const bone=n=>rig.root.getObjectByName(n);
-  function skinnedBounds(){
+  function bounds(){
    rig.root.updateMatrixWorld(true);
-   const bounds=new THREE.Box3(),v=new THREE.Vector3();
-   rig.root.traverse(o=>{if(o.isSkinnedMesh)for(let i=0;i<o.geometry.attributes.position.count;i++)bounds.expandByPoint(o.boneTransform(i,v).applyMatrix4(o.matrixWorld));});
-   return bounds;
+   const b=new THREE.Box3(),v=new THREE.Vector3();
+   rig.root.traverse(o=>{if(o.isSkinnedMesh)for(let i=0;i<o.geometry.attributes.position.count;i++)b.expandByPoint(o.boneTransform(i,v).applyMatrix4(o.matrixWorld));});
+   assert.ok(b.min.y>-.10&&b.max.y<2.25&&b.max.y>1.2,'bounds '+JSON.stringify([b.min.y,b.max.y,rig.animationState,rig.landingOverlay]));
+   return b;
   }
-  const idle=skinnedBounds();
-  assert.ok(Math.abs(idle.min.y)<.035,'pés próximos do chão');
-  assert.ok(idle.max.y>1.65&&idle.max.y<1.85,'altura humana, não 100x');
+  const idle=bounds();assert.ok(Math.abs(idle.min.y)<.035&&idle.max.y>1.65&&idle.max.y<1.85);
   const neutral=bone('thigh_l').quaternion.clone();
-  for(let i=0;i<19;i++)rig.update(1/60,true,false,false);
-  const first=bone('thigh_l').quaternion.clone();
-  for(let i=0;i<10;i++)rig.update(1/60,true,false,false);
-  const second=bone('thigh_l').quaternion.clone();
-  assert.ok(first.angleTo(neutral)>.15&&first.angleTo(second)>.15,'corrida realmente move os ossos');
-  const r=skinnedBounds();assert.ok(r.max.y<1.85&&r.min.y>-.08,'escala estável na corrida');
-  for(let i=0;i<18;i++)rig.update(1/60,true,true,false,100);
-  const j=skinnedBounds();assert.ok(j.min.y>-.06&&j.max.y<2.08,'pose aérea sem perda de escala ou atravessar chão');
-  assert.ok(bone('thigh_l').quaternion.angleTo(expectedPose('jump',.3,'thigh_l'))<.03,'usa o clip JumpWalk, não a pose provisória');
-  for(let i=0;i<9;i++)rig.update(1/60,false,false,false,0);
-  assert.ok(bone('thigh_l').quaternion.angleTo(expectedPose('land',.15,'thigh_l'))<.03,'aterrissagem começa após contato físico');
-  const l=skinnedBounds();assert.ok(l.min.y>-.06&&l.max.y<2.08);
-  for(let i=0;i<36;i++)rig.update(1/60,false,false,false,0);
-  assert.ok(bone('thigh_l').quaternion.angleTo(neutral)<.015,'retorna à pose neutra ao pousar');
-  rig.reset();
-  for(let i=0;i<15;i++)rig.update(1/60,true,true,false,-100);
-  assert.ok(bone('thigh_l').quaternion.angleTo(expectedPose('fall',.25,'thigh_l'))<.03,'ao sair da borda usa a fase de queda');
-  rig.reset();
+  tick(18,true,false);const first=bone('thigh_l').quaternion.clone();tick(10,true,false);
+  assert.ok(first.angleTo(neutral)>.15&&bone('thigh_l').quaternion.angleTo(first)>.15,'corrida original');
+  bounds();
+  // Variantes direita/esquerda do mesmo movimento: o pé mais baixo define
+  // o impulso; em empate, o estado alterna a escolha determinísticamente.
+  for(const [gait,lead,ratio] of [['Walk',5,.4],['Run',20,1]]){
+   for(const side of ['LF','RF']){
+    rig.reset();tick(lead,true,false,0,{speedRatio:ratio});
+    // Controla a posição local do pé para reproduzir as duas fases da passada.
+    const foot=bone(side==='LF'?'foot_l':'foot_r'),other=bone(side==='LF'?'foot_r':'foot_l');
+    rig.root.updateMatrixWorld(true);
+    const old=foot.position.clone(),target=other.getWorldPosition(new THREE.Vector3());target.y-=.08;
+    foot.parent.worldToLocal(target);foot.position.copy(target);rig.root.updateMatrixWorld(true);
+    tick(9,true,true,95,{speedRatio:ratio,height:10});
+    // Mixer restaura os canais animados; usa a variante e a pose do asset real.
+    const expected='jump'+gait+side;
+    assert.equal(rig.animationState,expected);
+    assert.ok(bone('thigh_l').quaternion.angleTo(pose(expected,.15,'thigh_l'))<.035,expected);
+    foot.position.copy(old);bounds();rig.reset();
+   }
+  }
+  // Salto normal usando a física real; continua no ar sem repetir impulso,
+  // troca para os loops e não seleciona impacto pesado em um salto comum.
+  const Cave=require('../game/terrain.js');
+  const player={jump:0,jumpV:0,airborne:false,airY:0};
+  assert.ok(Cave.startJump(player,0));
+  const phases=[];
+  for(let i=0;i<60;i++){
+   const landing=Cave.advanceJump(player,1/60,0);
+   tick(1,false,player.airborne,player.jumpV,{height:player.jump,landing});
+   if(phases.at(-1)!==rig.animationState)phases.push(rig.animationState);
+  }
+  assert.deepEqual(phases,['jump','jumpLoop','fall','land']);
+  tick(35,false,false);assert.equal(rig.animationState,'idle');assert.ok(bone('thigh_l').quaternion.angleTo(neutral)<.015);
+  // Queda da borda: loop normal, rápido, flail; continua animando
+  // mesmo depois da duração de um ciclo e aterrissa com impacto pesado.
+  rig.reset();tick(8,false,true,-40,{height:300});assert.equal(rig.animationState,'fall');
+  tick(15,false,true,-190,{height:230});assert.equal(rig.animationState,'fallFast');bounds();
+  tick(10,false,true,-280,{height:140});assert.equal(rig.animationState,'flail');
+  const flail=bone('lowerarm_l').quaternion.clone();tick(46,false,true,-310,{height:90});assert.ok(bone('lowerarm_l').quaternion.angleTo(flail)>.06,'loop de queda continua vivo');bounds();
+  tick(10,false,false,0,{landing:{drop:330,impactSpeed:400}});assert.equal(rig.animationState,'landHeavy');
+  assert.ok(bone('thigh_l').quaternion.angleTo(pose('landHeavy',10/60,'thigh_l'))<.035);bounds();
+  tick(55,false,false);assert.equal(rig.animationState,'idle');
+  // Aterrissagem em movimento: os ADDITIVE afetam o tronco mas não
+  // substituem as pernas; ambas as variantes terminam e liberam o salto.
+  for(const [heavy,name] of [[false,'landAdditive'],[true,'landHeavyAdditive']]){
+   rig.reset();tick(10,true,true,-120,{height:20});
+   tick(12,true,false,0,{landing:{drop:heavy?110:25,impactSpeed:heavy?270:132}});
+   assert.equal(rig.animationState,'run');assert.equal(rig.landingOverlay,name);
+   const runPose=pose('run',.2,'thigh_l');
+   assert.ok(bone('thigh_l').quaternion.angleTo(runPose)<.035,'pernas permanecem na corrida');
+   assert.ok(bone('spine_01').quaternion.angleTo(pose('run',.2,'spine_01'))>.015,'camada realmente altera tronco');
+   bounds();tick(63,true,false);assert.equal(rig.landingOverlay,null);assert.equal(rig.animationState,'run');
+  }
+  assert.ok(Object.keys(clips).every(k=>seen.has(k)),[...seen].join(','));
+  rig.reset();assert.equal(rig.animationState,'idle');assert.equal(rig.landingOverlay,null);
   assert.ok(bone('thigh_l').quaternion.angleTo(neutral)<.015);
  }finally{global.fetch=previousFetch;delete global.THREE;delete global.window;delete global.self;delete global.loadShinobi;}
 });

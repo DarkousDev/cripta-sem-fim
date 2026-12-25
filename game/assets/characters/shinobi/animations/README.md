@@ -1,22 +1,27 @@
 # Animações do personagem
 
-O modelo atual em `../model.glb` é o AnimMan rigado, convertido de `Correr.fbx` fornecido pelo proprietário. O clip `Run` preserva o ciclo de corrida original, sem movimento horizontal da raiz. `Idle_Provisorio` permanece temporária. `animations/jump.glb` contém os clips JumpWalk_Air, JumpWalk_Fall e JumpWalk_Land do arquivo JumpWalk.fbx fornecido pelo proprietário, sem duplicar a malha. O esqueleto e os nomes de ossos são idênticos ao modelo. O pulo usa os frames 1–31 durante ~0,76 s, a queda da borda usa os frames 18–31 e a aterrissagem usa os frames 31–52 durante ~0,40 s. A transição ocorre no contato real com o piso. Ajuste vertical apenas para evitar pés atravessando o piso; as rotações da animação original são preservadas. O GLB conserva as malhas, materiais e nomes de ossos do asset. O jogo controla a posição e a altura do pulo; a transição para Idle/Run ao pousar é automática.
+O modelo atual em `../model.glb` é o AnimMan rigado, convertido de Correr.fbx fornecido pelo proprietário. O clip Run preserva o ciclo de corrida original sem deslocar a raiz; Idle_Provisorio continua temporário. Todos os novos FBX foram conferidos: 67 ossos, mesmos nomes, hierarquia e matrizes de repouso. Os três novos GLB são somente esqueleto e animações; não duplicam a malha. Ajuste vertical de pelvis apenas para evitar pés abaixo do plano local, preservando as rotações originais. JumpWalk(1).fbx é idêntico ao JumpWalk.fbx já integrado.
 
-Envie arquivos FBX (para conversão) ou GLB com clips em loop (Idle, Run) ou ação única (Jump, Fall, Land, Death). Use o mesmo esqueleto e nomes de ossos do modelo principal, sem deslocamento horizontal da raiz. O jogo controla o deslocamento e a altura do pulo.
-Exemplo de configuração em ../character.json:
-```json
-{
-  "model": "model.glb",
-  "height": 1.78,
-  "rotationY": 0,
-  "animations": {
-    "idle": "Idle",
-    "run": {"file":"animations/run.glb","clip":"Run"},
-    "jump": {"file":"animations/jump.glb","clip":"Jump","seconds":0.76},
-    "fall": {"file":"animations/jump.glb","clip":"Fall"},
-    "land": "Land",
-    "death": "Death"
-  }
-}
-```
-Idle e Run são obrigatórios quando um modelo é configurado. Os demais são opcionais. Enquanto model for null, ou o carregamento falhar, usa-se o Samurai provisório. Clips de rigs diferentes necessitam retargeting antes de uso.
+## Estados
+
+| Arquivo | Clips | Ação |
+| --- | --- | --- |
+| `jump.glb` | JumpWalk_Air | Impulso em repouso |
+| `takeoff.glb` | ALS_N_JumpWalk_LF/RF | Impulso nos primeiros passos ou deslocamento lento |
+| `takeoff.glb` | ALS_N_JumpRun_LF/RF | Impulso durante corrida |
+| `airborne.glb` | ALS_N_JumpLoop | Suspensão perto do ápice |
+| `airborne.glb` | ALS_N_FallLoop | Descida normal ou saída de borda |
+| `airborne.glb` | ALS_N_FallLoop_Fast | Descida veloz |
+| `airborne.glb` | ALS_Flail | Queda longa com desequilíbrio |
+| `landing.glb` | ALS_N_Land_Light / ALS_N_Land_Heavy | Contato com o solo em repouso, reação leve/pesada |
+| `landing.glb` | ALS_N_Land_Light_Additive / ALS_N_Land_Heavy_Additive | Reação de impacto no tronco enquanto a corrida continua |
+
+Os impulsos LF/RF usam a altura relativa dos pés para escolher a passada; em empate alternam. O recorte dos quatro impulsos é frames 1–30 para encaixar na subida física (~0,35 s). O JumpLoop e os três loops de queda preservam todos os frames, repetindo enquanto o estado exigir, sem reiniciar a cada atualização. A transição para a descida usa a velocidade física real, e a aterrissagem começa apenas no contato real. Não foi introduzida uma nova tecla de caminhada.
+
+Os FBX Additive exportados contêm as poses completas de aterrissagem, e não deltas. O carregador deriva os deltas das rotações do tronco, cabeça e braços em relação ao último frame recuperado. Aplica a camada com envelope de peso por cima do ciclo Run, sem misturar os ossos das pernas e a posição da raiz. Ao iniciar outro salto, cancela a camada e retoma a transição aérea.
+
+## Ajustes
+
+`../character.json` define o clip, arquivo, duração (`seconds`), repetição (`loop`), camada (`additive`) e limites (`airRules`, em unidades do jogo). Caminhada em velocidade relativa abaixo de 0,72 ou primeiros 0,18 s de movimento; suspensão quando velocidade vertical chega a 15, queda abaixo de -55, queda rápida abaixo de -175, flail abaixo de -255 se ainda houver mais de 40 unidades de altura. Impacto pesado: desnível >= 60 ou velocidade de impacto >= 210. Um salto comum permanece leve. São apenas limites de animação: não alteram gravidade, altura, velocidade, controles ou HP; dano de queda continua para uma futura mecânica.
+
+Envie arquivos FBX (para conversão) ou GLB com clips em loop ou ação única. Use o mesmo esqueleto e nomes do modelo principal, sem movimento horizontal da raiz. Rigs diferentes necessitam retargeting. Idle e Run são obrigatórios quando um modelo é configurado; os demais são opcionais. Enquanto model for null ou o carregamento falhar, usa-se o Samurai provisório.
