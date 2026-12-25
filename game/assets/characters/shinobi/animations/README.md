@@ -13,16 +13,12 @@ O modelo atual em `../model.glb` é o AnimMan rigado, convertido de Correr.fbx f
 | `airborne.glb` | ALS_N_FallLoop | Descida normal ou saída de borda |
 | `airborne.glb` | ALS_N_FallLoop_Fast | Descida veloz |
 | `airborne.glb` | ALS_Flail | Queda longa com desequilíbrio |
-| `landing.glb` | ALS_N_Land_Light / ALS_N_Land_Heavy | Fallback de impacto para configurações sem os clips de agachamento |
-| `landing.glb` | ALS_N_Land_Light_Additive / ALS_N_Land_Heavy_Additive | Fallback aditivo durante corrida |
-| `crouch.glb` | ALS_N_to_CLF / ALS_CLF_to_N | Flexão profunda e recuperação de corpo inteiro após impacto pesado |
-| `crouch.glb` | ALS_N_to_CLF_Light / ALS_CLF_to_N_Light | Flexão parcial e recuperação rápida para saltos e quedas leves |
+| `landing.glb` | ALS_N_Land_Light / ALS_N_Land_Heavy | Contato com o solo em repouso, reação leve/pesada |
+| `landing.glb` | ALS_N_Land_Light_Additive / ALS_N_Land_Heavy_Additive | Reação de impacto no tronco enquanto a corrida continua |
 
 Os impulsos LF/RF usam a altura relativa dos pés para escolher a passada; em empate alternam. O recorte dos quatro impulsos é frames 1–30 para encaixar na subida física (~0,35 s). O JumpLoop e os três loops de queda preservam todos os frames, repetindo enquanto o estado exigir, sem reiniciar a cada atualização. A transição para a descida usa a velocidade física real, e a aterrissagem começa apenas no contato real. Não foi introduzida uma nova tecla de caminhada.
 
-Os dois FBX de agachamento têm 67 ossos e poses inicial/final compatíveis, com a pelvis descendo aproximadamente 0,54 m no clip completo. A versão leve usa os primeiros 14 dos 32 frames de ALS_N_to_CLF e a recuperação inversa desse trecho para manter a continuidade. A normalização dos pés e a conversão sem malha são reproduzíveis com `scripts/convert-crouch.py`. Os quatro arquivos Stop_L/R_Down e Transition_L/R são ajustes de passada em pé, não uma flexão profunda; não foram associados a impactos. A sequência começa no contato real, usa 0,14 + 0,22 s (leve) ou 0,22 + 0,37 s (pesado), acelerada em 1,3× em movimento. Outro salto cancela a sequência imediatamente. A posição física, o movimento, os controles e HP são preservados. Por ser uma reação de corpo inteiro, pode haver breve deslocamento sobre a pose durante o impacto em movimento; não há bloqueio dos controles.
-
-Os FBX Additive exportados contêm as poses completas de aterrissagem, e não deltas. O carregador deriva os deltas das rotações do tronco, cabeça e braços em relação ao último frame recuperado. Se os novos pares de agachamento não estiverem configurados, aplica a camada com envelope de peso por cima do ciclo Run, sem misturar os ossos das pernas e a posição da raiz. Ao iniciar outro salto, cancela a camada e retoma a transição aérea.
+Os FBX Additive exportados contêm as poses completas de aterrissagem, e não deltas. O carregador deriva os deltas das rotações do tronco, cabeça e braços em relação ao último frame recuperado. Aplica a camada com envelope de peso por cima do ciclo Run, sem misturar os ossos das pernas e a posição da raiz. Ao iniciar outro salto, cancela a camada e retoma a transição aérea.
 
 ## Ajustes
 

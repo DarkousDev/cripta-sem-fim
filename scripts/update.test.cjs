@@ -125,7 +125,7 @@ test('instalador DEV usa ID, nome, artefato, atalho e diretório separados da ed
  assert.equal(dev.nsis.shortcutName,'Cripta sem Fim DEV');assert.equal(stable.appId,'br.criptasemfim.desktop');
 });
 
-test('AnimMan GLB usa animações ALS de impulso, queda e agachamento no impacto',async()=>{
+test('AnimMan GLB usa as 12 animações ALS conforme impulso, fase aérea e impacto',async()=>{
  const THREE=require('three'),game=path.resolve(__dirname,'../game');
  global.THREE=THREE;global.window=global;global.self=global;
  const previousFetch=global.fetch;
@@ -167,10 +167,10 @@ test('AnimMan GLB usa animações ALS de impulso, queda e agachamento no impacto
     }
    }
   }
-  assert.equal(Object.keys(clips).length,19);
+  assert.equal(Object.keys(clips).length,15);
   global.fetch=async()=>({ok:true,json:async()=>config});
   const rig=await global.loadShinobi(THREE,{loadAsync:async file=>{loads.push(file);return loadAsset(file.replace('assets/characters/shinobi/',''));}});
-  assert.equal(loads.length,6,'cada arquivo de animação é carregado apenas uma vez');
+  assert.equal(loads.length,5,'cada arquivo de animação é carregado apenas uma vez');
   const bone=n=>rig.root.getObjectByName(n),seen=new Set();
   const pose=(name,time,n)=>{
    const clip=clips[name],track=clip.tracks.find(t=>t.name===n+'.quaternion'),sec=config.animations[name]?.seconds||clip.duration;
@@ -187,7 +187,7 @@ test('AnimMan GLB usa animações ALS de impulso, queda e agachamento no impacto
     b.expandByPoint(o.boneTransform(i,v).applyMatrix4(o.matrixWorld));radius=Math.max(radius,Math.hypot(v.x,v.z)*30);
    }});
    if(rig.animationState==='idle'&&!rig.landingOverlay)assert.ok(radius<=Cave.PLAYER_RADIUS,'colisão menor que a pose neutra: '+radius);
-   assert.ok(b.min.y>-.10&&b.max.y<2.25&&b.max.y>(rig.animationState.startsWith('crouch')?1.10:1.2),'bounds '+JSON.stringify([b.min.y,b.max.y,rig.animationState,rig.landingOverlay]));
+   assert.ok(b.min.y>-.10&&b.max.y<2.25&&b.max.y>1.2,'bounds '+JSON.stringify([b.min.y,b.max.y,rig.animationState,rig.landingOverlay]));
    return b;
   }
   const idle=bounds();assert.ok(Math.abs(idle.min.y)<.035&&idle.max.y>1.65&&idle.max.y<1.85);
@@ -218,12 +218,12 @@ test('AnimMan GLB usa animações ALS de impulso, queda e agachamento no impacto
   const player={jump:0,jumpV:0,airborne:false,airY:0};
   assert.ok(Cave.startJump(player,0));
   const phases=[];
-  for(let i=0;i<100;i++){
+  for(let i=0;i<60;i++){
    const landing=Cave.advanceJump(player,1/60,0);
    tick(1,false,player.airborne,player.jumpV,{height:player.jump,landing});
    if(phases.at(-1)!==rig.animationState)phases.push(rig.animationState);
   }
-  assert.deepEqual(phases,['jump','jumpLoop','fall','crouchLightDown','crouchLightUp','idle']);
+  assert.deepEqual(phases,['jump','jumpLoop','fall','land']);
   tick(35,false,false);assert.equal(rig.animationState,'idle');assert.ok(bone('thigh_l').quaternion.angleTo(neutral)<.015);
   // Queda da borda: loop normal, rápido, flail; continua animando
   // mesmo depois da duração de um ciclo e aterrissa com impacto pesado.
@@ -231,68 +231,21 @@ test('AnimMan GLB usa animações ALS de impulso, queda e agachamento no impacto
   tick(15,false,true,-190,{height:230});assert.equal(rig.animationState,'fallFast');bounds();
   tick(10,false,true,-280,{height:140});assert.equal(rig.animationState,'flail');
   const flail=bone('lowerarm_l').quaternion.clone();tick(46,false,true,-310,{height:90});assert.ok(bone('lowerarm_l').quaternion.angleTo(flail)>.06,'loop de queda continua vivo');bounds();
-  // A flexão deve diminuir a altura da pelvis/joelhos, não só dobrar
-  // braços. A descida e a recuperação coincidem exatamente na pose.
-  for(const [down,up] of [['crouchDown','crouchUp'],['crouchLightDown','crouchLightUp']]){
-   for(const track of clips[down].tracks){
-    const other=clips[up].tracks.find(t=>t.name===track.name),n=track.getValueSize();
-    assert.ok(other,track.name);
-    if(track.name.endsWith('.quaternion')){
-     const a=new THREE.Quaternion().fromArray(track.values,track.values.length-n),b=new THREE.Quaternion().fromArray(other.values);
-     assert.ok(a.angleTo(b)<.01,'encaixe agachado '+track.name);
-    }else assert.ok(Array.from(track.values.slice(-n)).every((v,i)=>Math.abs(v-other.values[i])<.02),'encaixe '+track.name);
-   }
+  tick(10,false,false,0,{landing:{drop:330,impactSpeed:400}});assert.equal(rig.animationState,'landHeavy');
+  assert.ok(bone('thigh_l').quaternion.angleTo(pose('landHeavy',10/60,'thigh_l'))<.035);bounds();
+  tick(55,false,false);assert.equal(rig.animationState,'idle');
+  // Aterrissagem em movimento: os ADDITIVE afetam o tronco mas não
+  // substituem as pernas; ambas as variantes terminam e liberam o salto.
+  for(const [heavy,name] of [[false,'landAdditive'],[true,'landHeavyAdditive']]){
+   rig.reset();tick(10,true,true,-120,{height:20});
+   tick(12,true,false,0,{landing:{drop:heavy?110:25,impactSpeed:heavy?270:132}});
+   assert.equal(rig.animationState,'run');assert.equal(rig.landingOverlay,name);
+   const runPose=pose('run',.2,'thigh_l');
+   assert.ok(bone('thigh_l').quaternion.angleTo(runPose)<.035,'pernas permanecem na corrida');
+   assert.ok(bone('spine_01').quaternion.angleTo(pose('run',.2,'spine_01'))>.015,'camada realmente altera tronco');
+   bounds();tick(63,true,false);assert.equal(rig.landingOverlay,null);assert.equal(rig.animationState,'run');
   }
-  const pelvis=new THREE.Vector3();
-  for(const heavy of [true,false])for(const moving of [false,true]){
-   rig.reset();tick(30,moving,true,heavy?-280:-110,{height:heavy?140:10});
-   const seq=[],down=heavy?'crouchDown':'crouchLightDown',up=heavy?'crouchUp':'crouchLightUp',goal=moving?'run':'idle';
-   let minPelvis=Infinity,minHeight=Infinity,frames=0;
-   for(let i=0;i<65;i++){
-    tick(1,moving,false,0,{landing:i===0?{drop:heavy?330:25,impactSpeed:heavy?400:132}:undefined});
-    const state=rig.animationState;
-    if(seq.at(-1)!==state)seq.push(state);
-    assert.equal(rig.landingOverlay,null,'flexão de corpo inteiro');
-    if(state===down||state===up){
-     frames++;
-     const b=bounds();minHeight=Math.min(minHeight,b.max.y);
-     minPelvis=Math.min(minPelvis,bone('pelvis').getWorldPosition(pelvis).y);
-    }
-   }
-   assert.deepEqual(seq,[down,up,goal]);
-   assert.ok(minPelvis<(heavy?.50:.77)&&minPelvis>(heavy?.36:.64),'flexão por intensidade '+minPelvis);
-   assert.ok(minHeight<(heavy?1.25:1.51)&&minHeight>(heavy?1.10:1.36),'altura de impacto '+minHeight);
-   assert.ok(frames<=(moving?(heavy?30:19):(heavy?38:24)),'recuperação curta');
-  }
-  // Sem travar o controle: novo salto interrompe a flexão imediatamente;
-  // outro impacto reinicia o fluxo, em vez de manter recuperação antiga.
-  rig.reset();tick(8,false,true,-300,{height:110});
-  tick(8,false,false,0,{landing:{drop:330,impactSpeed:400}});
-  assert.equal(rig.animationState,'crouchDown');
-  tick(1,true,true,120,{height:2,speedRatio:1});
-  assert.ok(rig.animationState.startsWith('jump'));
-  tick(15,true,true,-120,{height:12});
-  tick(1,true,false,0,{landing:{drop:25,impactSpeed:132}});
-  assert.equal(rig.animationState,'crouchLightDown');
-  tick(45,true,false);assert.equal(rig.animationState,'run');
-  assert.ok(Object.keys(clips).filter(k=>!k.startsWith('land')).every(k=>seen.has(k)),[...seen].join(','));
-  // A configuração antiga sem o par de agachamento ainda tem os quatro
-  // clips originais como fallback, sem substituir as pernas em corrida.
-  const oldConfig={...config,animations:Object.fromEntries(Object.entries(config.animations).filter(([k])=>!k.startsWith('crouch')))};
-  global.fetch=async()=>({ok:true,json:async()=>oldConfig});
-  const old=await global.loadShinobi(THREE,{loadAsync:async file=>{
-   const data=await fs.readFile(path.join(assetDir,file.replace('assets/characters/shinobi/','')));
-   return new Promise((res,rej)=>loader.parse(data.buffer.slice(data.byteOffset,data.byteOffset+data.byteLength),'',res,rej));
-  }});
-  for(const heavy of [false,true])for(const moving of [false,true]){
-   old.reset();old.update(1/60,moving,true,false,-120,{height:20});
-   old.update(1/60,moving,false,false,0,{landing:{drop:heavy?110:25,impactSpeed:heavy?270:132}});
-   const name=heavy?'landHeavy':'land';
-   assert.equal(old.animationState,moving?'run':name);
-   assert.equal(old.landingOverlay,moving?name+'Additive':null);
-   for(let i=0;i<85;i++)old.update(1/60,moving,false,false,0);
-   assert.equal(old.animationState,moving?'run':'idle');assert.equal(old.landingOverlay,null);
-  }
+  assert.ok(Object.keys(clips).every(k=>seen.has(k)),[...seen].join(','));
   rig.reset();assert.equal(rig.animationState,'idle');assert.equal(rig.landingOverlay,null);
   assert.ok(bone('thigh_l').quaternion.angleTo(neutral)<.015);
  }finally{global.fetch=previousFetch;delete global.THREE;delete global.window;delete global.self;delete global.loadShinobi;}

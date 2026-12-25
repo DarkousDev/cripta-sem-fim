@@ -83,30 +83,6 @@
       "loop": false,
       "seconds": 0.75,
       "additive": true
-    },
-    "crouchDown": {
-      "file": "animations/crouch.glb",
-      "clip": "ALS_N_to_CLF",
-      "loop": false,
-      "seconds": 0.22
-    },
-    "crouchUp": {
-      "file": "animations/crouch.glb",
-      "clip": "ALS_CLF_to_N",
-      "loop": false,
-      "seconds": 0.37
-    },
-    "crouchLightDown": {
-      "file": "animations/crouch.glb",
-      "clip": "ALS_N_to_CLF_Light",
-      "loop": false,
-      "seconds": 0.14
-    },
-    "crouchLightUp": {
-      "file": "animations/crouch.glb",
-      "clip": "ALS_CLF_to_N_Light",
-      "loop": false,
-      "seconds": 0.22
     }
   },
   "airRules": {
@@ -118,8 +94,7 @@
     "flailVelocity": -255,
     "flailHeight": 40,
     "heavyDrop": 60,
-    "heavySpeed": 210,
-    "movingLandingRate": 1.3
+    "heavySpeed": 210
   },
   "physics": "physics.json"
 }
