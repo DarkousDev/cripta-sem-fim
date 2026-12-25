@@ -76,15 +76,15 @@ window.loadShinobi=async (THREE,loader)=>{
   if(!looping){actions[state].setLoop(THREE.LoopOnce,1);actions[state].clampWhenFinished=true;}
  }
  if(!actions.idle||!actions.run)throw new Error('Configure pelo menos idle e run');
- let active=null,activeName=null,air=false,launched=false,landing=false,dead=false,moveAge=0,lastFoot='RF',overlay=null,overlayName=null,overlayTime=0,overlayDuration=0;
+ let active=null,activeName=null,air=false,launched=false,landing=false,recovery=null,recoverPending=false,dead=false,moveAge=0,lastFoot='RF',overlay=null,overlayName=null,overlayTime=0,overlayDuration=0;
  const footL=model.getObjectByName('foot_l'),footR=model.getObjectByName('foot_r'),left=new THREE.Vector3(),right=new THREE.Vector3();
- const rules={walkRatio:.72,runLead:.18,apexVelocity:15,fallVelocity:-55,fastVelocity:-175,flailVelocity:-255,flailHeight:40,heavyDrop:60,heavySpeed:210,...config.airRules};
- function play(name,fade=.10){
+ const rules={walkRatio:.72,runLead:.18,apexVelocity:15,fallVelocity:-55,fastVelocity:-175,flailVelocity:-255,flailHeight:40,heavyDrop:60,heavySpeed:210,movingLandingRate:1.3,...config.airRules};
+ function play(name,fade=.10,rate=1){
   const resolved=actions[name]?name:'idle',next=actions[resolved];
   if(next===active)return;
   const previous=active;
   if(previous)previous.fadeOut(fade);
-  next.reset().setEffectiveWeight(1).setEffectiveTimeScale(playback[resolved]);
+  next.reset().setEffectiveWeight(1).setEffectiveTimeScale(playback[resolved]*rate);
   if(previous)next.fadeIn(fade);
   next.play();active=next;activeName=resolved;
  }
@@ -121,11 +121,19 @@ window.loadShinobi=async (THREE,loader)=>{
   if(actions.fallFast&&v<=rules.fastVelocity)return 'fallFast';
   return actions.fall?'fall':actions.jump?'jump':'idle';
  }
- mixer.addEventListener('finished',e=>{if(e.action===active&&['land','landHeavy'].includes(activeName))landing=false;});
+ // Cada impacto inicia uma flexão e só ao terminar libera a recuperação.
+ // Um novo salto interrompe a sequência; controles e gravidade são externos.
+ function clearLanding(){landing=false;recovery=null;recoverPending=false;}
+ function landingRate(moving){return moving?Math.max(1,Number(rules.movingLandingRate)||1):1;}
+ mixer.addEventListener('finished',e=>{
+  if(e.action!==active||!landing)return;
+  if(recovery)recoverPending=true;
+  else clearLanding();
+ });
  play('idle');mixer.update(0);
  return {root,get animationState(){return ragdoll?.active?'ragdoll':activeName;},get landingOverlay(){return overlayName;},
   get physicsReady(){return !!ragdoll;},get physicsState(){return ragdoll?.stats()||null;},get physicsCenter(){return ragdoll?.center||null;},
-  reset(){ragdoll?.reset();physicsFailed=false;clearOverlay();mixer.stopAllAction();active=null;activeName=null;air=launched=landing=dead=false;moveAge=0;lastFoot='RF';play('idle');mixer.update(0);},
+  reset(){ragdoll?.reset();physicsFailed=false;clearOverlay();mixer.stopAllAction();active=null;activeName=null;air=launched=dead=false;clearLanding();moveAge=0;lastFoot='RF';play('idle');mixer.update(0);},
   update(dt,moving,jumping,died,verticalVelocity,info={}){
    const step=Math.max(0,Math.min(.1,dt||0)),v=Number.isFinite(verticalVelocity)?verticalVelocity:0,height=Number.isFinite(info.height)?info.height:0;
    if(died){
@@ -134,28 +142,35 @@ window.loadShinobi=async (THREE,loader)=>{
       if(!ragdoll.active){
        // Não pare o mixer aqui: stopAllAction restaura a pose de repouso.
        // A simulação inicia exatamente do último frame da animação.
-       dead=true;landing=false;overlayName=null;
+       dead=true;clearLanding();overlayName=null;
        ragdoll.begin(info.terrain,{velocity:info.velocity,impulse:info.impulse,props:info.props,unit:30});
       }
       ragdoll.update(step);return;
      }catch(e){ragdoll.reset();physicsFailed=true;dead=false;console.warn('Ragdoll interrompido:',e);}
     }
-    if(!dead){clearOverlay();dead=true;landing=false;play('death');}
+    if(!dead){clearOverlay();dead=true;clearLanding();play('death');}
    }
    else{
-    if(dead){ragdoll?.reset();physicsFailed=false;clearOverlay();mixer.stopAllAction();active=null;activeName=null;dead=false;air=false;launched=false;moveAge=0;}
+    if(dead){ragdoll?.reset();physicsFailed=false;clearOverlay();mixer.stopAllAction();active=null;activeName=null;dead=false;air=false;launched=false;clearLanding();moveAge=0;}
     if(!jumping&&(air||info.landing)){
      const impact=info.landing||{},heavy=(impact.drop||0)>=rules.heavyDrop||(impact.impactSpeed||0)>=rules.heavySpeed;
      const full=heavy&&actions.landHeavy?'landHeavy':'land',layer=heavy?'landHeavyAdditive':'landAdditive';
-     clearOverlay();landing=false;launched=false;moveAge=0;
-     // Em movimento, mantenha o ciclo das pernas; a camada aditiva
-     // reage ao impacto sem fazer o personagem deslizar em pose parada.
-     if(moving&&startOverlay(layer))play('run',.07);
+     clearOverlay();clearLanding();launched=false;moveAge=0;
+     const down=heavy?'crouchDown':'crouchLightDown',up=heavy?'crouchUp':'crouchLightUp';
+     if(actions[down]&&actions[up]){
+      // Impacto visível no corpo inteiro e nos joelhos, mesmo correndo.
+      // Ao continuar em movimento, encurte a reação visual, sem frear
+      // o controle. As duas poses coincidem no ponto mais baixo.
+      landing=true;recovery=up;play(down,.055,landingRate(moving));
+     }else if(moving&&startOverlay(layer))play('run',.07);
      else if(actions[full]){landing=true;play(full,.07);}
+    }else if(!jumping&&recoverPending){
+     const next=recovery;recovery=null;recoverPending=false;
+     play(next,.035,landingRate(moving));
     }
     if(jumping){
      if(!air||!active){
-      clearOverlay();landing=false;launched=v>0;
+      clearOverlay();clearLanding();launched=v>0;
       play(launched?takeoff(moving,info):descending(v,height),.08);
      }else if(launched&&v>rules.apexVelocity&&(activeName==='jump'||activeName?.startsWith('jumpWalk')||activeName?.startsWith('jumpRun'))){
       // Impulso único durante a subida, nunca reiniciado em cada frame.
