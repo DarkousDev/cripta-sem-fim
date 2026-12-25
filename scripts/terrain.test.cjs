@@ -255,3 +255,59 @@ test('salto mantém altura absoluta em rampas, aterrissa e não permite salto du
  assert.equal(p.jump,0);assert.equal(p.airY,110);assert.equal(p.jumpV,0);
  assert.ok(Cave.startJump(p,110));Cave.advanceJump(p,.05,145);assert.equal(p.jump,0);assert.equal(p.airY,145);
 });
+
+test('escalada nasce em faces reais, seleciona altura e termina sobre apoio válido',()=>{
+ const Mantle=require('../game/mantle'),clips=require('../game/assets/characters/shinobi/character.json').animations;
+ let low=0,high=0,tooHigh=0;
+ for(const seed of [4,44,149,2026]){
+  const t=Cave.generate(seed);
+  for(const r of t.ramps)for(const side of [-1,1])for(const frac of [.28,.78]){
+   const along=r.foot+r.dir*r.length*frac,across=r.center+side*(r.width/2+12.02);
+   const p=r.axis==='x'?{x:along,y:across}:{x:across,y:along};
+   p.airY=t.at(p.x,p.y);p.jump=0;p.airborne=false;
+   const nx=r.axis==='x'?0:-side,nz=r.axis==='x'?-side:0;
+   if(p.airY!==r.low)continue;
+   assert.equal(t.findLedge(p,-nx,-nz),null,'não escala olhando para longe');
+   const ledge=t.findLedge(p,nx,nz);
+   if(r.rise*frac>2*Cave.LEVEL){assert.equal(ledge,null);tooHigh++;continue}
+   if(!ledge)continue;
+   const start=p.airY;assert.ok(Mantle.begin(p,ledge,clips,Cave.LEVEL));
+   if(ledge.h-start<=Cave.LEVEL){assert.equal(p.mantle.name,'mantleLowLH');low++}else{assert.equal(p.mantle.name,'mantleHigh');high++}
+   assert.ok(!p.airborne);let prev=start;
+   while(p.mantle){Mantle.advance(p,1/60);assert.ok(p.airY>=prev-.001);prev=p.airY;}
+   assert.equal(p.airY,t.at(p.x,p.y));assert.equal(p.airY,ledge.h);assert.equal(p.airborne,false);
+   assert.equal(t.playerContacts(p.x,p.y,p.airY).length,0);
+   assert.ok(t.canStand(p.x,p.y,Cave.PLAYER_RADIUS));assert.equal(p.mantleFrame.progress,1);
+   assert.ok(Cave.startJump(p,p.airY));
+  }
+ }
+ assert.ok(low>0&&high>0&&tooHigh>0);
+ assert.equal(Mantle.choose(20,Cave.LEVEL,true),'mantleLowRH');
+});
+test('baú fechado serve de apoio, salto e saída voltam à gravidade normal',()=>{
+ const M=require('../game/mantle'),clips=require('../game/assets/characters/shinobi/character.json').animations,t=Cave.generate(44);
+ let opened=false;const s={x:0,y:0,h:20,hx:11,hz:9,valid:()=>!opened};
+ const p={x:0,y:-22,airY:0,jump:0,airborne:false,jumpV:0};
+ const dest=M.findObject(p,0,1,t,[s]);assert.ok(dest);assert.equal(M.findObject(p,0,-1,t,[s]),null);
+ assert.ok(M.begin(p,dest,clips,Cave.LEVEL));while(p.mantle)M.advance(p,1/60);
+ assert.equal(p.support,s);assert.equal(p.airY,20);
+ for(let i=0;i<10;i++)M.move(p,0,0,1/60,t,Cave);
+ assert.equal(p.airY,20);assert.ok(Cave.startJump(p,20));
+ for(let i=0;i<90;i++)M.move(p,0,0,1/60,t,Cave);
+ assert.equal(p.airY,20);assert.equal(p.airborne,false);
+ M.move(p,15,0,1/60,t,Cave);assert.equal(p.support,null);assert.ok(p.airborne);assert.ok(p.airY>0);
+ for(let i=0;i<60;i++)M.move(p,0,0,1/60,t,Cave);assert.equal(p.airY,0);assert.equal(p.airborne,false);
+ Object.assign(p,{x:0,y:0,airY:20,support:s});opened=true;M.move(p,0,0,1/60,t,Cave);
+ assert.equal(p.support,null);assert.equal(p.airborne,true);
+});
+test('câmera testa paredes e rampas sem amostragem e passagem rasa não reinicia queda',()=>{
+ const t=Cave.generate(44);
+ const r=t.ramps.find(r=>r.rise===110);
+ const pnt=(l,gap)=>r.axis==='x'?{x:r.foot+r.dir*l,y:r.center+r.width/2+gap}:{x:r.center+r.width/2+gap,y:r.foot+r.dir*l};
+ const a=pnt(r.length*.9,16),b=pnt(r.length*.9,-20);
+ assert.equal(t.cameraClear(a.x,a.y,r.low+22,b.x,b.y,r.low+45),false);
+ assert.equal(t.cameraClear(a.x,a.y,r.low+22,b.x,b.y,r.high+280),true);
+ const p=pnt(r.length*.01,-3);p.airY=t.at(p.x,p.y);p.jump=0;p.airborne=false;p.jumpV=0;
+ const dx=r.axis==='x'?0:1,dz=r.axis==='x'?1:0;
+ for(let i=0;i<16;i++){t.walkPlayer(p,dx*2,dz*2);const land=t.advancePlayer(p,1/60);assert.equal(land,null);assert.equal(p.airborne,false)}
+});

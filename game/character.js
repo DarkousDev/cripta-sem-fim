@@ -47,12 +47,13 @@ window.loadShinobi=async (THREE,loader)=>{
   }catch(e){console.warn('Física do personagem indisponível:',e);}
  }
  const mixer=new THREE.AnimationMixer(model),actions={},playback={},loaded=new Map();
+ const mantleClips={};
  for(const [state,spec] of Object.entries(config.animations||{})){
   if(!spec)continue;
   let clips=gltf.animations,name=typeof spec==='string'?spec:spec.clip;
   if(typeof spec==='object'&&spec.file){
    if(!loaded.has(spec.file))loaded.set(spec.file,loader.loadAsync(local(spec.file)));
-   clips=(await loaded.get(spec.file)).animations;
+   try{clips=(await loaded.get(spec.file)).animations;}catch(err){if(state.startsWith('mantle')){console.warn('Escalada indisponível:',err);continue;}throw err;}
   }
   const source=clips.find(c=>c.name.toLowerCase()===String(name).toLowerCase())||(!name&&clips.length===1?clips[0]:null);
   if(!source||!source.tracks.length)throw new Error('Animação não encontrada: '+state);
@@ -73,6 +74,7 @@ window.loadShinobi=async (THREE,loader)=>{
   const seconds=typeof spec==='object'?Number(spec.seconds):0;
   playback[state]=Number.isFinite(seconds)&&seconds>0?clip.duration/seconds:1;
   const looping=spec.loop??['idle','run','jumpLoop','fall','fallFast','flail'].includes(state);
+  if(state.startsWith('mantle')&&spec.motion)mantleClips[state]=spec;
   if(!looping){actions[state].setLoop(THREE.LoopOnce,1);actions[state].clampWhenFinished=true;}
  }
  if(!actions.idle||!actions.run)throw new Error('Configure pelo menos idle e run');
@@ -123,7 +125,7 @@ window.loadShinobi=async (THREE,loader)=>{
  }
  mixer.addEventListener('finished',e=>{if(e.action===active&&['land','landHeavy'].includes(activeName))landing=false;});
  play('idle');mixer.update(0);
- return {root,get animationState(){return ragdoll?.active?'ragdoll':activeName;},get landingOverlay(){return overlayName;},
+ return {root,mantleClips,get animationState(){return ragdoll?.active?'ragdoll':activeName;},get landingOverlay(){return overlayName;},
   get physicsReady(){return !!ragdoll;},get physicsState(){return ragdoll?.stats()||null;},get physicsCenter(){return ragdoll?.center||null;},
   reset(){ragdoll?.reset();physicsFailed=false;clearOverlay();mixer.stopAllAction();active=null;activeName=null;air=launched=landing=dead=false;moveAge=0;lastFoot='RF';play('idle');mixer.update(0);},
   update(dt,moving,jumping,died,verticalVelocity,info={}){
@@ -144,6 +146,15 @@ window.loadShinobi=async (THREE,loader)=>{
    }
    else{
     if(dead){ragdoll?.reset();physicsFailed=false;clearOverlay();mixer.stopAllAction();active=null;activeName=null;dead=false;air=false;launched=false;moveAge=0;}
+    // Root motion reproduzido pela física; o mixer segue exatamente o
+    // mesmo relógio para não duplicar deslocamento nem reiniciar o clip.
+    if(info.mantle&&actions[info.mantle.name]){
+     clearOverlay();air=launched=landing=false;moveAge=0;
+     play(info.mantle.name,.12);
+     active.setEffectiveTimeScale(0);
+     active.time=active.getClip().duration*Math.max(0,Math.min(1,info.mantle.progress));
+     mixer.update(step);return;
+    }
     if(!jumping&&(air||info.landing)){
      const impact=info.landing||{},heavy=(impact.drop||0)>=rules.heavyDrop||(impact.impactSpeed||0)>=rules.heavySpeed;
      const full=heavy&&actions.landHeavy?'landHeavy':'land',layer=heavy?'landHeavyAdditive':'landAdditive';

@@ -25,3 +25,18 @@ Os FBX Additive exportados contêm as poses completas de aterrissagem, e não de
 `../character.json` define o clip, arquivo, duração (`seconds`), repetição (`loop`), camada (`additive`) e limites (`airRules`, em unidades do jogo). Caminhada em velocidade relativa abaixo de 0,72 ou primeiros 0,18 s de movimento; suspensão quando velocidade vertical chega a 15, queda abaixo de -55, queda rápida abaixo de -175, flail abaixo de -255 se ainda houver mais de 40 unidades de altura. Impacto pesado: desnível >= 60 ou velocidade de impacto >= 210. Um salto comum permanece leve. São apenas limites de animação: não alteram gravidade, altura, velocidade, controles ou HP; dano de queda continua para uma futura mecânica.
 
 Envie arquivos FBX (para conversão) ou GLB com clips em loop ou ação única. Use o mesmo esqueleto e nomes do modelo principal, sem movimento horizontal da raiz. Rigs diferentes necessitam retargeting. Idle e Run são obrigatórios quando um modelo é configurado; os demais são opcionais. Enquanto model for null ou o carregamento falhar, usa-se o Samurai provisório.
+
+## Escalada
+
+Os FBX `ALS_N_Mantle_1m_LH`, `ALS_N_Mantle_1m_RH` e `ALS_N_Mantle_2m`
+contêm o mesmo esqueleto de 67 ossos. Exportados por `scripts/convert-mantle.py`
+como clips sem malha e sem translação da raiz. A curva de translação original,
+amostrada a 30 Hz, fica em `character.json` e é consumida por `mantle.js`.
+Os montages T3D referenciam os clips, não são animações independentes.
+
+Espaço perto de uma face sólida, olhando ou movendo-se em direção a ela:
+até 55 unidades (1 m no mapa), o clip de mão alterna LH/RH; de 55 a 110,
+o clip de 2 m é selecionado. A altura e o deslocamento são adaptados ao
+apoio real, com duração de 1,15 s ou 1,95 s. Os objetos de topo sólido
+atuais são baús fechados em chão plano; jarros continuam quebráveis.
+Sem uma face e um destino livres, Espaço conserva o salto normal.

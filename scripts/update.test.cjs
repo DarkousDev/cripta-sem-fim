@@ -125,7 +125,7 @@ test('instalador DEV usa ID, nome, artefato, atalho e diretório separados da ed
  assert.equal(dev.nsis.shortcutName,'Cripta sem Fim DEV');assert.equal(stable.appId,'br.criptasemfim.desktop');
 });
 
-test('AnimMan GLB usa as 12 animações ALS conforme impulso, fase aérea e impacto',async()=>{
+test('AnimMan GLB usa animações ALS de impulso, fase aérea, impacto e escalada',async()=>{
  const THREE=require('three'),game=path.resolve(__dirname,'../game');
  global.THREE=THREE;global.window=global;global.self=global;
  const previousFetch=global.fetch;
@@ -167,10 +167,10 @@ test('AnimMan GLB usa as 12 animações ALS conforme impulso, fase aérea e impa
     }
    }
   }
-  assert.equal(Object.keys(clips).length,15);
+  assert.equal(Object.keys(clips).length,18);
   global.fetch=async()=>({ok:true,json:async()=>config});
   const rig=await global.loadShinobi(THREE,{loadAsync:async file=>{loads.push(file);return loadAsset(file.replace('assets/characters/shinobi/',''));}});
-  assert.equal(loads.length,5,'cada arquivo de animação é carregado apenas uma vez');
+  assert.equal(loads.length,8,'cada arquivo de animação é carregado apenas uma vez');
   const bone=n=>rig.root.getObjectByName(n),seen=new Set();
   const pose=(name,time,n)=>{
    const clip=clips[name],track=clip.tracks.find(t=>t.name===n+'.quaternion'),sec=config.animations[name]?.seconds||clip.duration;
@@ -244,6 +244,20 @@ test('AnimMan GLB usa as 12 animações ALS conforme impulso, fase aérea e impa
    assert.ok(bone('thigh_l').quaternion.angleTo(runPose)<.035,'pernas permanecem na corrida');
    assert.ok(bone('spine_01').quaternion.angleTo(pose('run',.2,'spine_01'))>.015,'camada realmente altera tronco');
    bounds();tick(63,true,false);assert.equal(rig.landingOverlay,null);assert.equal(rig.animationState,'run');
+  }
+  // A escalada usa o mesmo relógio do deslocamento, sem deslocar a raiz
+  // do arquivo nem deixar disparar pousos falsos no final do movimento.
+  for(const name of ['mantleLowLH','mantleLowRH','mantleHigh']){
+   const spec=config.animations[name],clip=clips[name];
+   assert.ok(spec.motion[0].every(v=>v===0));
+   assert.deepEqual(spec.motion.at(-1),[1,1]);
+   assert.ok(Math.abs(clip.duration-(spec.motion.length-1)/30)<.04);
+   rig.reset();tick(8,true,true,-30,{height:15});
+   tick(12,false,false,0,{mantle:{name,progress:.4}});
+   assert.equal(rig.animationState,name);assert.equal(rig.landingOverlay,null);
+   assert.ok(bone('thigh_l').quaternion.angleTo(pose(name,spec.seconds*.4,'thigh_l'))<.035,'pose sincronizada '+name);
+   tick(4,false,false,0,{mantle:{name,progress:1}});
+   tick(10,true,false);assert.equal(rig.animationState,'run');assert.equal(rig.landingOverlay,null);
   }
   assert.ok(Object.keys(clips).every(k=>seen.has(k)),[...seen].join(','));
   rig.reset();assert.equal(rig.animationState,'idle');assert.equal(rig.landingOverlay,null);

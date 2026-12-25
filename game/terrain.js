@@ -219,6 +219,43 @@
    }
    return Math.abs(h-h1)<1.25;
   }
+  // Busca somente faces reais da malha, pelo lado baixo e dentro do alcance.
+  // O destino precisa ter apoio livre para o disco inteiro do jogador.
+  function findLedge(p,dx,dz,reach=25,maxRise=2*LEVEL){
+   const d=Math.hypot(dx,dz);if(!d)return null;dx/=d;dz/=d;
+   const feet=p.airY,base=at(p.x,p.y);let best=null;
+   for(const w of nearbyWalls(p.x,p.y,reach+PLAYER_RADIUS+6)){
+    if(dx*w.nx+dz*w.nz>-.55)continue;
+    const q=nearestOnWall(w,p.x,p.y),distance=q.dx*w.nx+q.dz*w.nz;
+    if(distance<PLAYER_RADIUS-.5||distance>reach||q.t<0||q.t>1)continue;
+    const top=w.hi0+(w.hi1-w.hi0)*q.q,low=w.lo0+(w.lo1-w.lo0)*q.q;
+    if(top-low<5||top-feet<5||top-base>maxRise+.01||top-feet>maxRise+.01)continue;
+    const nx=-w.nx,nz=-w.nz,depth=PLAYER_RADIUS+5,x=q.x+nx*depth,y=q.z+nz*depth,h=at(x,y);
+    if(h-feet<5||h-base>maxRise+.01||!canStand(x,y,PLAYER_RADIUS)||Math.abs(h-top)>9)continue;
+    if(!continuous(p.x,p.y,q.x-nx*.05,q.z-nz*.05))continue;
+    if(!continuous(q.x+nx*.05,q.z+nz*.05,x,y))continue;
+    if(playerContacts(x,y,h).length)continue;
+    if(!best||distance<best.distance)best={x,y,h,nx,nz,distance,edgeX:q.x,edgeY:q.z};
+   }
+   return best;
+  }
+  // Teste exato do segmento olho-alvo nos planos reais da malha. Não
+  // amostra em intervalos: uma parede fina jamais some entre duas amostras.
+  function cameraClear(x,z,h,nx,nz,nh,margin=8){
+   if(!inside(x,z)||!inside(nx,nz))return false;
+   const dx=nx-x,dz=nz-z,cuts=[0,1];
+   if(dx)for(const v of xx){const t=(v-x)/dx;if(t>0&&t<1)cuts.push(t)}
+   if(dz)for(const v of zz){const t=(v-z)/dz;if(t>0&&t<1)cuts.push(t)}
+   cuts.sort((a,b)=>a-b);
+   for(let i=1;i<cuts.length;i++){
+    const a=cuts[i-1],b=cuts[i];if(b-a<1e-9)continue;
+    const m=(a+b)*.5,s=surface(x+dx*m,z+dz*m);
+    for(const t of [a,b]){
+     if(h+(nh-h)*t<elevation(s,x+dx*t,z+dz*t)+margin-.001)return false;
+    }
+   }
+   return true;
+  }
   function canStand(x,z,r=0){
    if(!inside(x,z,r))return false;if(!r)return true;
    // Atalhos baratos para os pontos inteiramente contidos no mesmo plano.
@@ -261,9 +298,10 @@
     const q=separatePlayer(p.x,p.y,feet(),r);
     // A projeção não pode levar o jogador para cima de uma plataforma.
     const floor=at(q.x,q.y);
-    if(floor>feet()+.65)return;
+    const connected=continuous(p.x,p.y,q.x,q.y);
+    if(floor>feet()+.65&&!connected)return;
     p.x=q.x;p.y=q.y;
-    if(!air&&floor<oldFloor-.65){p.airborne=true;p.airY=oldFloor;p.jumpV=0;p.fallPeak=oldFloor;p.jump=oldFloor-floor;}
+    if(!air&&!connected&&floor<oldFloor-2.5){p.airborne=true;p.airY=oldFloor;p.jumpV=0;p.fallPeak=oldFloor;p.jump=oldFloor-floor;}
     else if(air)p.jump=Math.max(0,p.airY-floor);
     else{p.airY=floor;p.jump=0;p.jumpV=0;}
    }
@@ -273,7 +311,7 @@
     if(d<1e-8)return true;
     const old=at(p.x,p.y),next=at(nx,nz),limit=d*.64+.2,air=p.airborne||p.jump>0;
     if(next-old>limit&&(!air||p.airY<next-WALL_EPS))return false;
-    const drop=old-next>limit;
+    const drop=old-next>Math.max(2.5,limit)&&!continuous(p.x,p.y,nx,nz);
     const f=!air&&!drop?d/Math.hypot(d,next-old):1;
     const tx=p.x+(nx-p.x)*f,tz=p.y+(nz-p.y)*f;
     const candidateFloor=at(tx,tz);
@@ -284,9 +322,10 @@
     // Nunca aceita um contato não resolvido (por exemplo canto muito
     // estreito). O próximo eixo tenta deslizar no lugar de atravessar.
     if(playerContacts(q.x,q.y,Math.max(candidateFeet,floor),r).length)return false;
+    const oldX=p.x,oldZ=p.y;
     p.x=q.x;p.y=q.y;
     if(!air){
-     if(old-floor>move*.64+.2){p.airborne=true;p.airY=old;p.jumpV=0;p.fallPeak=old;p.jump=old-floor;}
+     if(old-floor>Math.max(2.5,move*.64+.2)&&!continuous(oldX,oldZ,p.x,p.y)){p.airborne=true;p.airY=old;p.jumpV=0;p.fallPeak=old;p.jump=old-floor;}
      else{p.airY=floor;p.jump=0;p.jumpV=0;}
     }else{p.airborne=true;p.jump=Math.max(0,p.airY-floor);}
     return true;
@@ -311,10 +350,11 @@
    for(let i=0;i<4;i++){
     const before=at(p.x,p.y),feet=p.airborne?Math.max(p.airY,before):before;
     const q=separatePlayer(p.x,p.y,feet,r),floor=at(q.x,q.y);
-    if(floor>feet+.65||Math.hypot(q.x-p.x,q.y-p.y)<1e-6)break;
+    const connected=continuous(p.x,p.y,q.x,q.y);
+    if((floor>feet+.65&&!connected)||Math.hypot(q.x-p.x,q.y-p.y)<1e-6)break;
     p.x=q.x;p.y=q.y;
     if(p.airborne)p.jump=Math.max(0,p.airY-floor);
-    else if(before-floor>.65){p.airborne=true;p.airY=before;p.jump=before-floor;p.jumpV=0;p.fallPeak=before;}
+    else if(!connected&&before-floor>2.5){p.airborne=true;p.airY=before;p.jump=before-floor;p.jumpV=0;p.fallPeak=before;}
     else p.airY=floor;
    }
    return landing;
@@ -439,7 +479,7 @@
   // a distribuição até TODOS os setores e nós transitáveis terem uma rota.
   const n=navigation(),reachable=flowTo(0,0).visited,validCount=n.valid.reduce((a,b)=>a+b,0);
   if(!reachable||reachable!==validCount)return generate(attempt<15?seed:44,attempt<15?attempt+1:0);
-  return {seed,sectors,ramps,at,sectorAt,rampAt,inside,bound,slope,normal,canStand,clearPath,clearAtHeight,walk,walkPlayer,advancePlayer,playerContacts,around,scatter,geometry,navigation,nearestNode,flowTo,route};
+  return {seed,sectors,ramps,at,sectorAt,rampAt,inside,bound,slope,normal,canStand,clearPath,clearAtHeight,walk,walkPlayer,advancePlayer,playerContacts,findLedge,cameraClear,around,scatter,geometry,navigation,nearestNode,flowTo,route};
  }
  // Textura de pedra contínua: ruído multifrequência, veios e fissuras irregulares.
  function rockTexture(THREE,doc=document){
