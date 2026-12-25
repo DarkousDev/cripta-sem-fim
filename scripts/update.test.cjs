@@ -179,10 +179,14 @@ test('AnimMan GLB usa as 12 animações ALS conforme impulso, fase aérea e impa
   function tick(n,moving,air,v=0,info={}){
    for(let i=0;i<n;i++){rig.update(1/60,moving,air,false,v,i===0?info:{...info,landing:undefined});seen.add(rig.animationState);if(rig.landingOverlay)seen.add(rig.landingOverlay);}
   }
+  const Cave=require('../game/terrain.js');
   function bounds(){
    rig.root.updateMatrixWorld(true);
-   const b=new THREE.Box3(),v=new THREE.Vector3();
-   rig.root.traverse(o=>{if(o.isSkinnedMesh)for(let i=0;i<o.geometry.attributes.position.count;i++)b.expandByPoint(o.boneTransform(i,v).applyMatrix4(o.matrixWorld));});
+   const b=new THREE.Box3(),v=new THREE.Vector3();let radius=0;
+   rig.root.traverse(o=>{if(o.isSkinnedMesh)for(let i=0;i<o.geometry.attributes.position.count;i++){
+    b.expandByPoint(o.boneTransform(i,v).applyMatrix4(o.matrixWorld));radius=Math.max(radius,Math.hypot(v.x,v.z)*30);
+   }});
+   assert.ok(radius<=Cave.PLAYER_RADIUS,'malha animada sai do raio de colisão: '+radius);
    assert.ok(b.min.y>-.10&&b.max.y<2.25&&b.max.y>1.2,'bounds '+JSON.stringify([b.min.y,b.max.y,rig.animationState,rig.landingOverlay]));
    return b;
   }
@@ -211,7 +215,6 @@ test('AnimMan GLB usa as 12 animações ALS conforme impulso, fase aérea e impa
   }
   // Salto normal usando a física real; continua no ar sem repetir impulso,
   // troca para os loops e não seleciona impacto pesado em um salto comum.
-  const Cave=require('../game/terrain.js');
   const player={jump:0,jumpV:0,airborne:false,airY:0};
   assert.ok(Cave.startJump(player,0));
   const phases=[];

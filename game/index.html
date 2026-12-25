@@ -200,8 +200,8 @@ function update(dt){
  yaw+=((keys.arrowleft||keys.q?1:0)-(keys.arrowright||keys.r?1:0))*2.6*dt;
  if(touch){dx=(touch.x-touch.sx)/40;dy=(touch.y-touch.sy)/40}
  const m=Math.max(1,Math.hypot(dx,dy)),sp=150*(1+.08*lv(p.it,'bota')),s_=Math.sin(yaw),c_=Math.cos(yaw);
- terrain.walkPlayer(p,(-c_*dx-s_*dy)/m*sp*dt,(s_*dx-c_*dy)/m*sp*dt,18);
- const landing=Cave.advanceJump(p,dt,ground(p.x,p.y));if(landing){p.lastLanding=landing;p.pendingLanding=landing;}
+ terrain.walkPlayer(p,(-c_*dx-s_*dy)/m*sp*dt,(s_*dx-c_*dy)/m*sp*dt,Cave.PLAYER_RADIUS);
+ const landing=terrain.advancePlayer(p,dt,Cave.PLAYER_RADIUS);if(landing){p.lastLanding=landing;p.pendingLanding=landing;}
  spawnT-=dt;if(spawnT<=0&&foes.length<(t<horde?250:180)){spawnT=Math.max(.18,.9-t/200)/(t<horde?4:1);spawn()}
  const next=EVENTS[ev];
  if(next&&t>=next[0]){ev++;warn=t+4;msg=next[1]?next[1]+' A CAMINHO':'HORDA DE INIMIGOS A CAMINHO!';if(next[1])spawn(next[1]);else{horde=t+30;for(let i=0;i<30;i++)spawn()}}

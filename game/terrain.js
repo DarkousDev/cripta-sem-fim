@@ -3,7 +3,7 @@
  const api=factory();if(typeof module==='object'&&module.exports)module.exports=api;else root.CaveTerrain=api;
 })(typeof window==='object'?window:globalThis,()=>{
  'use strict';
- const HALF=1800,LEVEL=55,NAV_STEP=60,NAV_SIZE=2*HALF/NAV_STEP,NAV_RADIUS=34;
+ const HALF=1800,LEVEL=55,NAV_STEP=60,NAV_SIZE=2*HALF/NAV_STEP,NAV_RADIUS=34,PLAYER_RADIUS=30,WALL_EPS=.05;
  const clamp=(v,lo,hi)=>Math.max(lo,Math.min(hi,v));
  const smooth=t=>{t=clamp(t,0,1);return t*t*(3-2*t)};
  function rng(seed){
@@ -104,6 +104,96 @@
   const offsets=[[1,0],[-1,0],[0,1],[0,-1],[.7071,.7071],[-.7071,.7071],[.7071,-.7071],[-.7071,-.7071]];
   const xx=[...new Set([...sectors.flatMap(s=>[s.x0,s.x1]),...ramps.flatMap(r=>[r.x0,r.x1])])].sort((a,b)=>a-b);
   const zz=[...new Set([...sectors.flatMap(s=>[s.z0,s.z1]),...ramps.flatMap(r=>[r.z0,r.z1])])].sort((a,b)=>a-b);
+  // As faces de colisão são extraídas da mesma grade usada para desenhar
+  // as plataformas. Cada segmento tem altura variável e normal para o
+  // lado baixo. Assim a lateral de uma rampa não vira uma parede infinita.
+  const cols=xx.length-1,rows=zz.length-1,cells=[],walls=[];
+  for(let j=0;j<rows;j++)for(let i=0;i<cols;i++)cells.push(surface((xx[i]+xx[i+1])/2,(zz[j]+zz[j+1])/2));
+  function addWall(a,b,x0,z0,x1,z1,axis){
+   const a0=elevation(a,x0,z0),a1=elevation(a,x1,z1),b0=elevation(b,x0,z0),b1=elevation(b,x1,z1);
+   const d0=a0-b0,d1=a1-b1;
+   if(Math.max(Math.abs(d0),Math.abs(d1))<.001)return;
+   const cuts=d0*d1<0?[0,d0/(d0-d1),1]:[0,1];
+   for(let i=1;i<cuts.length;i++){
+    const u=cuts[i-1],v=cuts[i],m=(u+v)/2,highA=d0+(d1-d0)*m>0;
+    const h0=highA?a0:b0,h1=highA?a1:b1,l0=highA?b0:a0,l1=highA?b1:a1;
+    const lerp=(a,b,t)=>a+(b-a)*t;
+    walls.push({axis,x0:lerp(x0,x1,u),z0:lerp(z0,z1,u),x1:lerp(x0,x1,v),z1:lerp(z0,z1,v),
+     lo0:lerp(l0,l1,u),lo1:lerp(l0,l1,v),hi0:lerp(h0,h1,u),hi1:lerp(h0,h1,v),
+     nx:axis==='x'?(highA?1:-1):0,nz:axis==='z'?(highA?1:-1):0,surface:a});
+   }
+  }
+  for(let j=0;j<rows;j++)for(let i=0;i<cols;i++){
+   const k=j*cols+i,s=cells[k];
+   if(i+1<cols)addWall(s,cells[k+1],xx[i+1],zz[j],xx[i+1],zz[j+1],'x');
+   if(j+1<rows)addWall(s,cells[k+cols],xx[i],zz[j+1],xx[i+1],zz[j+1],'z');
+  }
+  // Índice espacial: somente faces próximas são visitadas por movimento
+  // ou navegação (inclusive centenas de inimigos).
+  const WALL_CELL=120,wallGrid=new Map();
+  for(const w of walls){
+   for(let ix=Math.floor(w.x0/WALL_CELL);ix<=Math.floor(w.x1/WALL_CELL);ix++)
+    for(let iz=Math.floor(w.z0/WALL_CELL);iz<=Math.floor(w.z1/WALL_CELL);iz++){
+     const k=ix+','+iz;if(!wallGrid.has(k))wallGrid.set(k,[]);wallGrid.get(k).push(w);
+    }
+  }
+  function nearbyWalls(x,z,r){
+   const result=new Set();
+   for(let ix=Math.floor((x-r)/WALL_CELL);ix<=Math.floor((x+r)/WALL_CELL);ix++)
+    for(let iz=Math.floor((z-r)/WALL_CELL);iz<=Math.floor((z+r)/WALL_CELL);iz++)
+     for(const w of wallGrid.get(ix+','+iz)||[])result.add(w);
+   return result;
+  }
+  function nearestOnWall(w,x,z,u=0,v=1){
+   const dx=w.x1-w.x0,dz=w.z1-w.z0,len=dx*dx+dz*dz;
+   const t=len?((x-w.x0)*dx+(z-w.z0)*dz)/len:0,q=clamp(t,u,v);
+   const qx=w.x0+dx*q,qz=w.z0+dz*q;
+   return {t,q,x:qx,z:qz,dx:x-qx,dz:z-qz};
+  }
+  // Verifica a faixa da face que está realmente acima dos pés. Ao
+  // cair da plataforma, a face torna-se ativa só depois de sair do topo.
+  function wallContact(w,x,z,feet,r){
+   const h=feet+WALL_EPS,da=w.hi0-h,db=w.hi1-h;
+   if(da<=0&&db<=0)return null;
+   let u=0,v=1;
+   if(da<=0)u=da/(da-db);
+   else if(db<=0)v=da/(da-db);
+   const q=nearestOnWall(w,x,z,u,v),side=q.dx*w.nx+q.dz*w.nz;
+   // Sobre a plataforma alta (ou sobre o lado alto de uma rampa),
+   // o corpo pode passar pela borda para baixo. No fim do segmento,
+   // o teste circular também cobre cantos diagonais.
+   if(side<-.0001&&q.t>=u&&q.t<=v)return null;
+   const dist=Math.hypot(q.dx,q.dz);
+   if(dist>=r-.0001)return null;
+   return {depth:r-dist,nx:dist>1e-6?q.dx/dist:w.nx,nz:dist>1e-6?q.dz/dist:w.nz,wall:w};
+  }
+  function playerContacts(x,z,feet,r=PLAYER_RADIUS){
+   const hits=[];
+   for(const w of nearbyWalls(x,z,r)){
+    const hit=wallContact(w,x,z,feet,r);if(hit)hits.push(hit);
+   }
+   return hits;
+  }
+  function separatePlayer(x,z,feet,r=PLAYER_RADIUS){
+   x=bound(x,r);z=bound(z,r);
+   // Projeta o disco para fora das faces; normal de contato permite
+   // deslizar ao longo da parede, inclusive ao redor de um canto.
+   for(let i=0;i<12;i++){
+    let deepest=null;
+    for(const h of playerContacts(x,z,feet,r))if(!deepest||h.depth>deepest.depth)deepest=h;
+    if(!deepest)break;
+    x=bound(x+deepest.nx*(deepest.depth+.015),r);
+    z=bound(z+deepest.nz*(deepest.depth+.015),r);
+   }
+   return {x,y:z};
+  }
+  function diskTouchesCliff(x,z,r){
+   for(const w of nearbyWalls(x,z,r)){
+    const q=nearestOnWall(w,x,z),gap=w.hi0-w.lo0+(w.hi1-w.lo1-w.hi0+w.lo0)*q.q;
+    if(gap>1.25&&q.dx*q.dx+q.dz*q.dz<r*r-1e-6)return true;
+   }
+   return false;
+  }
   // Verifica a continuidade exatamente nos limites dos retângulos. Uma amostra
   // discreta podia saltar um pequeno degrau lateral de uma rampa e prender a IA.
   function continuous(x,z,nx,nz){
@@ -129,6 +219,7 @@
    // Atalhos baratos para os pontos inteiramente contidos no mesmo plano.
    const s=surface(x,z);
    if(x-r>=s.x0&&x+r<=s.x1&&z-r>=s.z0&&z+r<=s.z1&&(s.axis||!s.ramps.some(q=>overlaps(q,{x0:x-r,x1:x+r,z0:z-r,z1:z+r}))))return true;
+   if(diskTouchesCliff(x,z,r))return false;
    for(const [u,v] of offsets)if(!continuous(x,z,x+u*r,z+v*r))return false;
    return true;
   }
@@ -154,38 +245,75 @@
     attempt(actor.x+dx,actor.y);attempt(actor.x,actor.y+dz);
    }
   }
-  // O jogador pode transpor bordas para baixo; inimigos mantêm a navegação segura.
-  // O centro não pode atravessar uma subida vertical e a borda do corpo não pode
-  // penetrar mais fundo numa face acima dos pés. Permite sair de uma borda já
-  // sobreposta depois de cair, sem ficar preso junto ao paredão.
-  function walkPlayer(p,dx,dz,r=18){
-   const steps=Math.max(1,Math.ceil(Math.hypot(dx,dz)/8));
+  // O raio engloba todo o AnimMan vivo (incluindo a extensão dos
+  // braços/pernas das animações), não apenas os pés. Ao deixar uma
+  // plataforma, a gravidade é preservada e a face empurra o corpo
+  // para o lado baixo antes que ele penetre a pedra.
+  function walkPlayer(p,dx,dz,r=PLAYER_RADIUS){
+   const steps=Math.max(1,Math.ceil(Math.hypot(dx,dz)/4));
+   const feet=()=>p.airborne||p.jump>0?Math.max(p.airY,at(p.x,p.y)):at(p.x,p.y);
+   function separateCurrent(){
+    const oldFloor=at(p.x,p.y),air=p.airborne||p.jump>0;
+    const q=separatePlayer(p.x,p.y,feet(),r);
+    // A projeção não pode levar o jogador para cima de uma plataforma.
+    const floor=at(q.x,q.y);
+    if(floor>feet()+.65)return;
+    p.x=q.x;p.y=q.y;
+    if(!air&&floor<oldFloor-.65){p.airborne=true;p.airY=oldFloor;p.jumpV=0;p.fallPeak=oldFloor;p.jump=oldFloor-floor;}
+    else if(air)p.jump=Math.max(0,p.airY-floor);
+    else{p.airY=floor;p.jump=0;p.jumpV=0;}
+   }
+   separateCurrent();
    function attempt(x,z){
     const nx=bound(x,r),nz=bound(z,r),d=Math.hypot(nx-p.x,nz-p.y);
-    if(!d)return true;
-    const old=at(p.x,p.y),next=at(nx,nz),limit=d*.64+1.25,air=p.airborne||p.jump>0;
-    if(next-old>limit)return false;
-    const feet=air?Math.max(p.airY,next):Math.max(old,next),tol=r*.64+2;
-    for(const [u,v] of offsets){
-     const before=at(p.x+u*r,p.y+v*r),after=at(nx+u*r,nz+v*r);
-     if(after>feet+tol&&after>before+limit)return false;
-    }
+    if(d<1e-8)return true;
+    const old=at(p.x,p.y),next=at(nx,nz),limit=d*.64+.2,air=p.airborne||p.jump>0;
+    if(next-old>limit&&(!air||p.airY<next-WALL_EPS))return false;
     const drop=old-next>limit;
-    // Na rampa, mantém a velocidade ao longo da superfície. Ao cruzar uma
-    // borda vertical não aplica esta correção; inicia a queda em altura absoluta.
     const f=!air&&!drop?d/Math.hypot(d,next-old):1;
-    p.x+=(nx-p.x)*f;p.y+=(nz-p.y)*f;
-    const floor=at(p.x,p.y);
+    const tx=p.x+(nx-p.x)*f,tz=p.y+(nz-p.y)*f;
+    const candidateFloor=at(tx,tz);
+    const candidateFeet=air?Math.max(p.airY,candidateFloor):Math.max(old,candidateFloor);
+    const q=separatePlayer(tx,tz,candidateFeet,r);
+    const floor=at(q.x,q.y),move=Math.hypot(q.x-p.x,q.y-p.y);
+    if(floor-old>move*.64+.2&&(!air||p.airY<floor-WALL_EPS))return false;
+    // Nunca aceita um contato não resolvido (por exemplo canto muito
+    // estreito). O próximo eixo tenta deslizar no lugar de atravessar.
+    if(playerContacts(q.x,q.y,Math.max(candidateFeet,floor),r).length)return false;
+    p.x=q.x;p.y=q.y;
     if(!air){
-     if(old-floor>limit){p.airborne=true;p.airY=old;p.jumpV=0;p.fallPeak=old;p.jump=old-floor}
-     else{p.airY=floor;p.jump=0;p.jumpV=0}
-    }else{p.airborne=true;p.jump=Math.max(0,p.airY-floor)}
+     if(old-floor>move*.64+.2){p.airborne=true;p.airY=old;p.jumpV=0;p.fallPeak=old;p.jump=old-floor;}
+     else{p.airY=floor;p.jump=0;p.jumpV=0;}
+    }else{p.airborne=true;p.jump=Math.max(0,p.airY-floor);}
     return true;
    }
    for(let i=0;i<steps;i++){
     const x=dx/steps,z=dz/steps;
-    if(!attempt(p.x+x,p.y+z)){attempt(p.x+x,p.y);attempt(p.x,p.y+z)}
+    if(!attempt(p.x+x,p.y+z)){attempt(p.x+x,p.y);attempt(p.x,p.y+z);}
    }
+  }
+  // Resolve o volume também quando não há entrada horizontal: a queda
+  // pode ativar uma parede próxima mesmo com o jogador parado.
+  function advancePlayer(p,dt,r=PLAYER_RADIUS){
+   if(p.airborne||p.jump>0){
+    const oldFloor=at(p.x,p.y),future=p.airY+(p.jumpV||0)*dt-341*dt*dt*.5;
+    const feet=Math.max(oldFloor,future),q=separatePlayer(p.x,p.y,feet,r);
+    if(at(q.x,q.y)<=feet+.65){p.x=q.x;p.y=q.y;}
+   }
+   const landing=advanceJump(p,dt,at(p.x,p.y));
+   // Em um pouso junto à quina, garante a mesma folga no novo plano.
+   // A projeção horizontal perto de uma rampa pode mudar ligeiramente
+   // a altura do piso. Recalcule os contatos nessa nova altura.
+   for(let i=0;i<4;i++){
+    const before=at(p.x,p.y),feet=p.airborne?Math.max(p.airY,before):before;
+    const q=separatePlayer(p.x,p.y,feet,r),floor=at(q.x,q.y);
+    if(floor>feet+.65||Math.hypot(q.x-p.x,q.y-p.y)<1e-6)break;
+    p.x=q.x;p.y=q.y;
+    if(p.airborne)p.jump=Math.max(0,p.airY-floor);
+    else if(before-floor>.65){p.airborne=true;p.airY=before;p.jump=before-floor;p.jumpV=0;p.fallPeak=before;}
+    else p.airY=floor;
+   }
+   return landing;
   }
   // Linha verdadeiramente horizontal, usada pelos ataques que não acompanham o relevo.
   function clearAtHeight(x,z,nx,nz,h){
@@ -216,7 +344,7 @@
   // Uma malha ortogonal cortada nos limites exatos das plataformas e das rampas.
   // Planos independentes + faces verticais explícitas: sem interpolação entre andares.
   function geometry(){
-   const positions=[],uvs=[],colors=[],indices=[],cells=[];
+   const positions=[],uvs=[],colors=[],indices=[];
    function quad(points,face,kind,surface){
     const n=positions.length/3;
     points.forEach(([x,h,z],i)=>{
@@ -234,21 +362,9 @@
    for(let j=0;j<zz.length-1;j++)for(let i=0;i<xx.length-1;i++){
     const x0=xx[i],x1=xx[i+1],z0=zz[j],z1=zz[j+1],s=surface((x0+x1)/2,(z0+z1)/2);
     const h=(x,z)=>elevation(s,x,z);
-    cells[j*(xx.length-1)+i]=s;
     quad([[x0,h(x0,z0),z0],[x0,h(x0,z1),z1],[x1,h(x1,z0),z0],[x1,h(x1,z1),z1]],'top','top',s);
    }
-   function cliff(a,b,x0,z0,x1,z1,face){
-    const a0=elevation(a,x0,z0),b0=elevation(b,x0,z0),a1=elevation(a,x1,z1),b1=elevation(b,x1,z1);
-    if(Math.max(Math.abs(a0-b0),Math.abs(a1-b1))<.001)return;
-    const lo0=Math.min(a0,b0),hi0=Math.max(a0,b0),lo1=Math.min(a1,b1),hi1=Math.max(a1,b1);
-    quad([[x0,lo0,z0],[x1,lo1,z1],[x0,hi0,z0],[x1,hi1,z1]],face,'wall',a);
-   }
-   const cols=xx.length-1,rows=zz.length-1;
-   for(let j=0;j<rows;j++)for(let i=0;i<cols;i++){
-    const k=j*cols+i,s=cells[k];
-    if(i+1<cols)cliff(s,cells[k+1],xx[i+1],zz[j],xx[i+1],zz[j+1],'x');
-    if(j+1<rows)cliff(s,cells[k+cols],xx[i],zz[j+1],xx[i+1],zz[j+1],'z');
-   }
+   for(const w of walls)quad([[w.x0,w.lo0,w.z0],[w.x1,w.lo1,w.z1],[w.x0,w.hi0,w.z0],[w.x1,w.hi1,w.z1]],w.axis,'wall',w.surface);
    return {positions:new Float32Array(positions),uvs:new Float32Array(uvs),colors:new Float32Array(colors),indices:new Uint32Array(indices)};
   }
   // Fluxo de navegação compartilhado pelos inimigos, calculado uma vez por célula do jogador.
@@ -319,7 +435,7 @@
   // a distribuição até TODOS os setores e nós transitáveis terem uma rota.
   const n=navigation(),reachable=flowTo(0,0).visited,validCount=n.valid.reduce((a,b)=>a+b,0);
   if(!reachable||reachable!==validCount)return generate(attempt<15?seed:44,attempt<15?attempt+1:0);
-  return {seed,sectors,ramps,at,sectorAt,rampAt,inside,bound,slope,normal,canStand,clearPath,clearAtHeight,walk,walkPlayer,around,scatter,geometry,navigation,nearestNode,flowTo,route};
+  return {seed,sectors,ramps,at,sectorAt,rampAt,inside,bound,slope,normal,canStand,clearPath,clearAtHeight,walk,walkPlayer,advancePlayer,playerContacts,around,scatter,geometry,navigation,nearestNode,flowTo,route};
  }
  // Textura de pedra contínua: ruído multifrequência, veios e fissuras irregulares.
  function rockTexture(THREE,doc=document){
@@ -391,5 +507,5 @@
   if(p.airborne||p.jump>0)return false;
   p.airborne=true;p.airY=ground+.55;p.fallPeak=p.airY;p.jump=.55;p.jumpV=129.25;return true;
  }
- return {HALF,LEVEL,NAV_STEP,rng,generate,rockTexture,visual,dispose,perimeter,advanceJump,startJump};
+ return {HALF,LEVEL,NAV_STEP,PLAYER_RADIUS,rng,generate,rockTexture,visual,dispose,perimeter,advanceJump,startJump};
 });

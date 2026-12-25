@@ -76,6 +76,74 @@ test('jogador cai da plataforma de forma física, sem salto duplo ou subida pela
   assert.equal(t.at(p.x,p.y),r.low);
  }
 });
+test('queda rente à parede não atravessa a face, mesmo soltando o controle na borda',()=>{
+ const radius=Cave.PLAYER_RADIUS;const axes=new Set();
+ for(const seed of [0,4,44,2026,99,149]){
+  const t=Cave.generate(seed),{low,high,r}=cliff(t);axes.add(r.axis);
+  const nx=(high.x-low.x)/100,nz=(high.y-low.y)/100;
+  const point=d=>({x:low.x+nx*(50+d),y:low.y+nz*(50+d)});
+  const p={...point(1.5),airY:r.high,jump:0,jumpV:0,airborne:false,hp:100};
+  t.walkPlayer(p,-nx*4,-nz*4);assert.ok(p.airborne,'deve poder sair da borda');
+  let landing=null;
+  for(let i=0;i<180;i++){
+   landing=t.advancePlayer(p,1/60)||landing;
+   assert.equal(t.playerContacts(p.x,p.y,p.airY).length,0,'penetração na queda '+seed);
+   // Rosto da parede no nível baixo: medir a folga real, não os pés.
+   if(p.airY<r.high-.1)assert.ok((p.x-low.x)*nx+(p.y-low.y)*nz<=50-radius+.001);
+  }
+  assert.ok(landing&&Math.abs(landing.drop-r.rise)<1);
+  assert.equal(p.airY,r.low);assert.equal(p.airborne,false);assert.equal(p.hp,100);
+  // Aproximação rápida e salto no nível baixo não podem atravessar a face.
+  const a={...low,airY:r.low,jump:0,jumpV:0,airborne:false};
+  t.walkPlayer(a,nx*180,nz*180);
+  assert.equal(t.at(a.x,a.y),r.low);assert.equal(t.playerContacts(a.x,a.y,a.airY).length,0);
+  assert.ok(Cave.startJump(a,r.low));
+  for(let i=0;i<60;i++){
+   t.walkPlayer(a,nx*8,nz*8);t.advancePlayer(a,1/60);
+   assert.equal(t.at(a.x,a.y),r.low);assert.equal(t.playerContacts(a.x,a.y,a.airY).length,0);
+  }
+  // Corrigir uma posição antiga que já esteja parcialmente dentro da parede.
+  const b={...point(-1),airY:r.low,jump:0,jumpV:0,airborne:false};
+  t.advancePlayer(b,1/60);
+  assert.equal(t.playerContacts(b.x,b.y,b.airY).length,0);
+  assert.ok((b.x-low.x)*nx+(b.y-low.y)*nz<=50-radius+.001);
+ }
+ assert.equal(axes.size,2,'cobrir as duas orientações do mapa');
+});
+test('quinas diagonais bloqueiam o corpo sem impedir deslizar junto à parede',()=>{
+ const t=Cave.generate(4),r=Cave.PLAYER_RADIUS;
+ // Quina convexa com plataforma alta em (-x,+z) nesta semente.
+ const corner={x:-800,y:520},p={x:corner.x+27,y:corner.y-11,airY:110,jump:0,jumpV:0,airborne:false};
+ assert.equal(t.at(p.x,p.y),110);assert.equal(t.at(corner.x-40,corner.y+40),220);
+ assert.equal(t.canStand(p.x,p.y,r),false);
+ t.walkPlayer(p,0,0);t.advancePlayer(p,1/60);
+ assert.ok(Math.hypot(p.x-corner.x,p.y-corner.y)>=r);
+ assert.equal(t.playerContacts(p.x,p.y,p.airY).length,0);
+ const {low,high}=cliff(t),nx=(high.x-low.x)/100,nz=(high.y-low.y)/100;
+ const a={...low,airY:t.at(low.x,low.y),jump:0,jumpV:0,airborne:false};
+ t.walkPlayer(a,nx*60,nz*60);const before={...a};
+ t.walkPlayer(a,nx*12-nz*12,nz*12+nx*12);t.advancePlayer(a,1/60);
+ assert.ok(Math.abs((a.x-before.x)*nz-(a.y-before.y)*nx)>5,'deslize tangencial bloqueado');
+ assert.equal(t.playerContacts(a.x,a.y,a.airY).length,0);
+});
+test('raio que protege o corpo mantém todas as rampas percorríveis nos dois sentidos',()=>{
+ for(const seed of [0,4,44,99,149,2026]){
+  const t=Cave.generate(seed);
+  for(const r of t.ramps)for(const reverse of [false,true]){
+   const start=reverse?r.exit:r.entry,end=reverse?r.entry:r.exit;
+   const p={...start,airY:t.at(start.x,start.y),jump:0,jumpV:0,airborne:false};
+   for(let i=0;i<500;i++){
+    const dx=end.x-p.x,dz=end.y-p.y,d=Math.hypot(dx,dz);
+    if(d<.1)break;
+    const m=Math.min(5,d)/d;t.walkPlayer(p,dx*m,dz*m);t.advancePlayer(p,1/60);
+    assert.equal(p.airborne,false,'queda durante rampa '+seed);
+    assert.equal(t.playerContacts(p.x,p.y,p.airY).length,0,'contato durante rampa '+seed);
+   }
+   assert.ok(Math.hypot(end.x-p.x,end.y-p.y)<.1,'rampa bloqueada '+seed);
+   assert.ok(Math.abs(p.airY-t.at(end.x,end.y))<.05);
+  }
+ }
+});
 test('dimensões realmente variadas e recortes deslocados entre setores',()=>{
  const widths=new Set(),lengths=new Set(),counts=new Set(),sizes=new Set();let stagger=false;
  for(let seed=0;seed<50;seed++){
