@@ -1,4 +1,4 @@
-const {app,BrowserWindow,Menu,shell,protocol}=require('electron');
+const {app,BrowserWindow,Menu,shell,protocol,nativeImage}=require('electron');
 const path=require('node:path');
 const fs=require('node:fs');
 const {checkUpdate,validPath,fileAt,channelOf}=require('./update.cjs');
@@ -6,6 +6,9 @@ const root=app.getAppPath();
 const base=JSON.parse(fs.readFileSync(path.join(root,'release.json'),'utf8'));
 const dev=channelOf(base)==='dev';
 const title=dev?'Cripta sem Fim DEV':'Cripta sem Fim';
+const iconPath='assets/branding/icon.png';
+const bundledIcon=path.join(root,'game',iconPath);
+if(process.platform==='win32')app.setAppUserModelId(dev?'br.criptasemfim.desktop.dev':'br.criptasemfim.desktop');
 // Perfis separados antes do bloqueio de instância: DEV não toca no cache nem nas preferências estáveis.
 if(dev){
  const data=path.join(app.getPath('appData'),'Cripta sem Fim DEV');
@@ -31,7 +34,7 @@ app.on('second-instance',()=>{if(win){if(win.isMinimized())win.restore();win.foc
 app.whenReady().then(async()=>{
  if(!gotLock)return;
  Menu.setApplicationMenu(null);
- win=new BrowserWindow({width:1280,height:800,minWidth:640,minHeight:480,backgroundColor:'#10171c',title,webPreferences:{nodeIntegration:false,contextIsolation:true,sandbox:true,webSecurity:true}});
+ win=new BrowserWindow({width:1280,height:800,minWidth:640,minHeight:480,backgroundColor:'#10171c',title,icon:bundledIcon,webPreferences:{nodeIntegration:false,contextIsolation:true,sandbox:true,webSecurity:true}});
  win.webContents.setWindowOpenHandler(({url})=>{
   try{const u=new URL(url);if(u.protocol==='https:'&&['sketchfab.com','creativecommons.org','threejs.org'].includes(u.hostname))void shell.openExternal(url);}catch{}
   return {action:'deny'};
@@ -42,6 +45,14 @@ app.whenReady().then(async()=>{
  if(!win.isDestroyed())await win.webContents.executeJavaScript('document.querySelector("h1").textContent='+JSON.stringify(title));
  const result=await checkUpdate({cache:path.join(app.getPath('userData'),dev?'dev-game-updates-v2':'game-updates-v2'),bundled:path.join(root,'game'),base,onStatus:status=>{if(!win.isDestroyed()){win.setTitle(title+' — '+status);void win.webContents.executeJavaScript('document.querySelector("p").textContent='+JSON.stringify(status)).catch(()=>{});}}});
  serveGame(result);
- if(!win.isDestroyed()){await win.loadURL('cripta://game/index.html');win.setTitle(title+' — versão '+result.meta.version);}
+ if(!win.isDestroyed()){
+  // O ícone da janela também pode acompanhar futuras atualizações de conteúdo.
+  // O ícone embutido do executável e dos atalhos ainda é definido na compilação.
+  if(process.platform!=='darwin'&&result.meta.files.some(f=>f.path===iconPath)){
+   try{const icon=nativeImage.createFromPath(fileAt(result.dir,iconPath));if(!icon.isEmpty())win.setIcon(icon)}
+   catch(err){console.warn('Usando o ícone incluído no instalador:',err.message)}
+  }
+  await win.loadURL('cripta://game/index.html');win.setTitle(title+' — versão '+result.meta.version);
+ }
 }).catch(err=>{console.error(err);app.quit();});
 app.on('window-all-closed',()=>app.quit());

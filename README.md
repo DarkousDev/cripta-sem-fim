@@ -8,14 +8,17 @@ Jogo 3D de sobrevivência com Electron e Three.js. O atualizador v2 distribui ca
 - O workflow de publicação roda exclusivamente em `main` e gera a release estável.
 
 ## Testar alterações sem comandos (DEV)
-Na aba [Actions](https://github.com/DarkousDev/cripta-sem-fim/actions/workflows/validate-develop.yml), abra uma execução bem-sucedida de `develop` e baixe o artefato **Cripta-sem-Fim-DEV** (ZIP; entre no GitHub para baixar). Extraia e instale **Cripta-sem-Fim-DEV-Setup-1.1.0.exe** uma única vez. O atalho Cripta sem Fim DEV é independente do jogo normal.
+Na aba [Actions](https://github.com/DarkousDev/cripta-sem-fim/actions/workflows/validate-develop.yml), abra uma execução bem-sucedida de `develop` e baixe o artefato **Cripta-sem-Fim-DEV** (ZIP; entre no GitHub para baixar). Extraia e instale **Cripta-sem-Fim-DEV-Setup-1.1.1.exe** uma única vez. O atalho Cripta sem Fim DEV é independente do jogo normal.
 
 Ao abrir o DEV, ele consulta o último push aprovado pelo workflow da branch develop. O download de arquivos do jogo é fixado no SHA daquele commit e os hashes são verificados. Apenas os arquivos novos ou modificados são baixados. Não é necessário Git, Node.js ou reinstalar para novas mudanças de conteúdo. Sem internet, abre a última versão válida. O cache e perfil ficam separados da edição estável. Nenhuma release é publicada pelo fluxo DEV.
 
-Cada push em develop dispara os testes e a compilação. Uma mudança feita enquanto o jogo está aberto é aplicada na próxima abertura, depois que os testes/build passarem. O launcher DEV não consulta releases estáveis e a edição estável não consulta a develop. Mudanças nativas no launcher/Electron e na dependência Three.js ainda exigem novo instalador; código, modelos, animações, texturas e mapas não.
+Cada push em develop dispara os testes e a compilação. Uma mudança feita enquanto o jogo está aberto é aplicada na próxima abertura, depois que os testes/build passarem. O launcher DEV não consulta releases estáveis e a edição estável não consulta a develop. Mudanças nativas no launcher/Electron, no ícone embutido do executável e na dependência Three.js ainda exigem novo instalador; código, modelos, animações, texturas e mapas não.
 
 ## Atualização do aplicativo (estável)
 Quem usa o launcher 1.0.0 precisa instalar o 1.1.0 uma única vez, quando aprovado e publicado: o launcher anterior não sabe baixar arquivos separados. As releases v2 não incluem o manifesto v1, portanto o launcher antigo mantém seu jogo anterior. Depois de instalar o v2, novas versões de conteúdo (modelos, texturas, animações, scripts e HTML) são baixadas automaticamente ao abrir o jogo. Mudanças no próprio código nativo do launcher/Electron ainda exigem novo instalador. O pacote não é assinado digitalmente.
+
+## Ícone do aplicativo
+A imagem fornecida pelo proprietário foi convertida para `build/icon.ico` (16, 24, 32, 48, 64, 128 e 256 px) e para `game/assets/branding/icon.png`. Os dois canais usam o mesmo ícone no executável e instalador, com identidade e atalhos separados. A janela usa o PNG da versão instalada ou atualizada. A edição DEV 1.1.1 exige executar o instalador uma vez sobre o DEV anterior para trocar o ícone do executável; não é necessário desinstalar nem apagar o cache.
 
 ## Assets
 ```

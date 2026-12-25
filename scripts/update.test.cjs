@@ -172,3 +172,25 @@ test('AnimMan GLB toca corrida original e alterna entre as poses sem deformar a 
   assert.ok(bone('thigh_l').quaternion.angleTo(neutral)<.015);
  }finally{global.fetch=previousFetch;delete global.THREE;delete global.window;delete global.self;delete global.loadShinobi;}
 });
+
+test('ícone oficial em PNG e ICO multirresolução nos instaladores DEV e estável',async()=>{
+ const root=path.resolve(__dirname,'..'),{build}=require('../package.json'),{devConfig}=require('./build-dev.cjs');
+ const png=await fs.readFile(path.join(root,'game/assets/branding/icon.png'));
+ const ico=await fs.readFile(path.join(root,build.win.icon));
+ assert.equal(png.subarray(0,8).toString('hex'),'89504e470d0a1a0a');
+ assert.equal(png.readUInt32BE(16),256);assert.equal(png.readUInt32BE(20),256);
+ assert.equal(ico.readUInt16LE(0),0);assert.equal(ico.readUInt16LE(2),1);
+ const count=ico.readUInt16LE(4),sizes=[];assert.equal(count,7);
+ for(let i=0;i<count;i++){
+  const at=6+16*i,w=ico[at]||256,h=ico[at+1]||256,length=ico.readUInt32LE(at+8),offset=ico.readUInt32LE(at+12);
+  assert.equal(w,h);assert.ok(offset>=6+16*count&&length>0&&offset+length<=ico.length);sizes.push(w);
+  if(w===256)assert.deepEqual(ico.subarray(offset,offset+length),png);
+ }
+ assert.deepEqual(sizes.sort((a,b)=>a-b),[16,24,32,48,64,128,256]);
+ const d=devConfig();for(const cfg of [build,d]){
+  assert.equal(cfg.win.icon,'build/icon.ico');assert.equal(cfg.nsis.installerIcon,cfg.win.icon);assert.equal(cfg.nsis.uninstallerIcon,cfg.win.icon);
+ }
+ const main=await fs.readFile(path.join(root,'main.cjs'),'utf8'),html=await fs.readFile(path.join(root,'game/index.html'),'utf8');
+ assert.match(main,/icon:bundledIcon/);assert.match(main,/win\.setIcon\(icon\)/);
+ assert.match(html,/<link rel="icon" type="image\/png" href="assets\/branding\/icon\.png">/);
+});

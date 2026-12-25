@@ -1,6 +1,6 @@
 {
   "name": "cripta-sem-fim",
-  "version": "1.1.0",
+  "version": "1.1.1",
   "private": true,
   "description": "Cripta sem Fim — jogo de sobrevivência 3D",
   "author": "Cripta sem Fim",
@@ -31,13 +31,16 @@
     "win": {
       "target": [
         "nsis"
-      ]
+      ],
+      "icon": "build/icon.ico"
     },
     "nsis": {
       "oneClick": false,
       "allowToChangeInstallationDirectory": true,
       "createDesktopShortcut": true,
-      "createStartMenuShortcut": true
+      "createStartMenuShortcut": true,
+      "installerIcon": "build/icon.ico",
+      "uninstallerIcon": "build/icon.ico"
     }
   }
 }
