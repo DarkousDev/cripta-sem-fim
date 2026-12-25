@@ -386,7 +386,7 @@ function drawMap(){
 function draw(dt){
  for(const k in pools){pools[k].n=0;pools[k].list.forEach(o=>o.visible=false)}
  if(!p){if(riggedHero)riggedHero.update(dt,false,false,false);done(bones,0);done(elites,0);done(gemMesh,0);done(goldMesh,0);cam.position.set(0,180,275);cam.lookAt(0,20,0);hero.position.set(0,ground(0,0),0);hero.visible=true;onGround(playerShadow,0,0,0,1.6);R.render(scene,cam);return}
- const moving=Math.hypot(p.x-lx,p.y-ly)>.3;if(riggedHero)riggedHero.update(dt,moving,p.airborne||p.jump>0,p.hp<=0);else animate(moving);
+ const moving=Math.hypot(p.x-lx,p.y-ly)>.3;if(riggedHero)riggedHero.update(dt,moving,p.airborne||p.jump>0,p.hp<=0,p.jumpV);else animate(moving);
  if(moving)face=Math.atan2(p.x-lx,p.y-ly);lx=p.x;ly=p.y;
  hero.position.set(p.x,playerHeight(),p.y);hero.rotation.y=face;hero.visible=p.inv<=0||!!(p.inv*12&1);
  onGround(playerShadow,p.x,p.y,0,1.6);playerShadow.material.opacity=Math.max(.12,1-p.jump*.012);cameraFollow();

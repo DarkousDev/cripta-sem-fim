@@ -5,6 +5,20 @@
   "animations": {
     "idle": "Idle_Provisorio",
     "run": "Run",
-    "jump": "Jump_Provisorio"
+    "jump": {
+      "file": "animations/jump.glb",
+      "clip": "JumpWalk_Air",
+      "seconds": 0.76
+    },
+    "fall": {
+      "file": "animations/jump.glb",
+      "clip": "JumpWalk_Fall",
+      "seconds": 0.43
+    },
+    "land": {
+      "file": "animations/jump.glb",
+      "clip": "JumpWalk_Land",
+      "seconds": 0.4
+    }
   }
 }

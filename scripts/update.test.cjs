@@ -125,7 +125,7 @@ test('instalador DEV usa ID, nome, artefato, atalho e diretório separados da ed
  assert.equal(dev.nsis.shortcutName,'Cripta sem Fim DEV');assert.equal(stable.appId,'br.criptasemfim.desktop');
 });
 
-test('AnimMan GLB toca corrida original e alterna entre as poses sem deformar a escala',async()=>{
+test('AnimMan GLB toca corrida e JumpWalk externo, sincronizado com as fases do pulo',async()=>{
  const THREE=require('three'),game=path.resolve(__dirname,'../game');
  // The same Three r128 GLTFLoader used in the Electron renderer, with no GPU required.
  global.THREE=THREE;global.window=global;global.self=global;
@@ -146,7 +146,28 @@ test('AnimMan GLB toca corrida original e alterna entre as poses sem deformar a 
   const rootTrack=run.tracks.find(t=>t.name==='root.position');
   if(rootTrack)assert.ok(rootTrack.values.every((x,i)=>Math.abs(x-rootTrack.values[i%3])<1e-5),'clip em seu lugar');
   global.fetch=async()=>({ok:true,json:async()=>config});
-  const rig=await global.loadShinobi(THREE,{loadAsync:async()=>gltf});
+  const external=await fs.readFile(path.join(assetDir,config.animations.jump.file));
+  assert.equal(external.toString('ascii',0,4),'glTF');
+  const jumpGltf=await new Promise((resolve,reject)=>loader.parse(external.buffer.slice(external.byteOffset,external.byteOffset+external.byteLength),'',resolve,reject));
+  const clips={};for(const name of ['jump','fall','land']){
+   const spec=config.animations[name],clip=jumpGltf.animations.find(c=>c.name===spec.clip);
+   assert.ok(clip&&clip.tracks.length>190);
+   assert.ok(clip.tracks.some(t=>t.name==='thigh_l.quaternion'));
+   const root=clip.tracks.find(t=>t.name==='root.position');
+   assert.ok(!root||root.values.every((x,i)=>Math.abs(x-root.values[i%3])<1e-5),'animação sem deslocamento da raiz');
+   clips[name]=clip;
+  }
+  assert.ok(Math.abs(clips.jump.duration-1)<.02&&Math.abs(clips.land.duration-.7)<.02);
+  const loads=[];
+  const rig=await global.loadShinobi(THREE,{loadAsync:async file=>{
+   loads.push(file);
+   return file.endsWith('/'+config.model)?gltf:jumpGltf;
+  }});
+  assert.equal(loads.length,2,'arquivos de animação compartilhados são carregados uma única vez');
+  function expectedPose(state,time,bone){
+   const clip=clips[state],track=clip.tracks.find(t=>t.name===bone+'.quaternion');
+   return new THREE.Quaternion().fromArray(track.createInterpolant().evaluate(time*clip.duration/config.animations[state].seconds));
+  }
   const bone=n=>rig.root.getObjectByName(n);
   function skinnedBounds(){
    rig.root.updateMatrixWorld(true);
@@ -164,10 +185,17 @@ test('AnimMan GLB toca corrida original e alterna entre as poses sem deformar a 
   const second=bone('thigh_l').quaternion.clone();
   assert.ok(first.angleTo(neutral)>.15&&first.angleTo(second)>.15,'corrida realmente move os ossos');
   const r=skinnedBounds();assert.ok(r.max.y<1.85&&r.min.y>-.08,'escala estável na corrida');
-  for(let i=0;i<18;i++)rig.update(1/60,true,true,false);
-  const j=skinnedBounds();assert.ok(j.min.y>.03&&j.max.y<1.9,'pose aérea sem deslocamento incorreto da raiz');
-  for(let i=0;i<30;i++)rig.update(1/60,false,false,false);
+  for(let i=0;i<18;i++)rig.update(1/60,true,true,false,100);
+  const j=skinnedBounds();assert.ok(j.min.y>-.06&&j.max.y<2.08,'pose aérea sem perda de escala ou atravessar chão');
+  assert.ok(bone('thigh_l').quaternion.angleTo(expectedPose('jump',.3,'thigh_l'))<.03,'usa o clip JumpWalk, não a pose provisória');
+  for(let i=0;i<9;i++)rig.update(1/60,false,false,false,0);
+  assert.ok(bone('thigh_l').quaternion.angleTo(expectedPose('land',.15,'thigh_l'))<.03,'aterrissagem começa após contato físico');
+  const l=skinnedBounds();assert.ok(l.min.y>-.06&&l.max.y<2.08);
+  for(let i=0;i<36;i++)rig.update(1/60,false,false,false,0);
   assert.ok(bone('thigh_l').quaternion.angleTo(neutral)<.015,'retorna à pose neutra ao pousar');
+  rig.reset();
+  for(let i=0;i<15;i++)rig.update(1/60,true,true,false,-100);
+  assert.ok(bone('thigh_l').quaternion.angleTo(expectedPose('fall',.25,'thigh_l'))<.03,'ao sair da borda usa a fase de queda');
   rig.reset();
   assert.ok(bone('thigh_l').quaternion.angleTo(neutral)<.015);
  }finally{global.fetch=previousFetch;delete global.THREE;delete global.window;delete global.self;delete global.loadShinobi;}

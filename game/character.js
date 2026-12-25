@@ -37,8 +37,8 @@ window.loadShinobi=async (THREE,loader)=>{
  const bounds=visualBounds(),center=bounds.getCenter(new THREE.Vector3());
  model.position.x-=center.x;model.position.y-=bounds.min.y;model.position.z-=center.z;
  model.updateMatrixWorld(true);
- const mixer=new THREE.AnimationMixer(model),actions={},loaded=new Map();
- for(const state of ['idle','run','jump','land','death']){
+ const mixer=new THREE.AnimationMixer(model),actions={},playback={},loaded=new Map();
+ for(const state of ['idle','run','jump','fall','land','death']){
   const spec=config.animations?.[state];
   if(!spec)continue;
   let clips=gltf.animations,name=typeof spec==='string'?spec:spec.clip;
@@ -53,27 +53,34 @@ window.loadShinobi=async (THREE,loader)=>{
    if(!THREE.PropertyBinding.findNode(model,parsed.nodeName))throw new Error('Rig incompatível com '+state+': '+track.name);
   }
   actions[state]=mixer.clipAction(clip.clone());
-  if(['jump','land','death'].includes(state)){actions[state].setLoop(THREE.LoopOnce,1);actions[state].clampWhenFinished=true;}
+  const seconds=typeof spec==='object'?Number(spec.seconds):0;
+  playback[state]=Number.isFinite(seconds)&&seconds>0?clip.duration/seconds:1;
+  if(['jump','fall','land','death'].includes(state)){actions[state].setLoop(THREE.LoopOnce,1);actions[state].clampWhenFinished=true;}
  }
  if(!actions.idle||!actions.run)throw new Error('Configure pelo menos idle e run');
  let active=null,air=false,landing=false,dead=false;
  function play(name){
-  const next=actions[name]||actions.idle;
+  const resolved=actions[name]?name:'idle',next=actions[resolved];
   if(next===active)return;
   const previous=active;
   if(previous)previous.fadeOut(.12);
-  next.reset().setEffectiveWeight(1).setEffectiveTimeScale(1);
+  next.reset().setEffectiveWeight(1).setEffectiveTimeScale(playback[resolved]);
   if(previous)next.fadeIn(.12);
   next.play();active=next;
  }
  mixer.addEventListener('finished',e=>{if(e.action===actions.land)landing=false;});
  play('idle');mixer.update(0);
- return {root,reset(){mixer.stopAllAction();active=null;air=landing=dead=false;play('idle');mixer.update(0);},update(dt,moving,jumping,died){
+ return {root,reset(){mixer.stopAllAction();active=null;air=landing=dead=false;play('idle');mixer.update(0);},update(dt,moving,jumping,died,verticalVelocity){
   if(died){if(!dead){dead=true;landing=false;play('death');}}
   else{
-   if(dead){mixer.stopAllAction();active=null;dead=false;}
+   if(dead){mixer.stopAllAction();active=null;dead=false;air=false;}
    if(air&&!jumping&&actions.land){landing=true;play('land');}
-   if(jumping){landing=false;play(actions.jump?'jump':moving?'run':'idle');}
+   if(jumping){
+    landing=false;
+    // Escolhe a fase aérea na entrada: pulo iniciado pelo jogador ou queda
+    // da borda. Mantém a ação até o contato real com o chão.
+    if(!air||!active)play(actions.fall&&Number.isFinite(verticalVelocity)&&verticalVelocity<=0?'fall':actions.jump?'jump':moving?'run':'idle');
+   }
    else if(!landing)play(moving?'run':'idle');
    air=jumping;
   }
