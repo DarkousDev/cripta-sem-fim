@@ -3,7 +3,7 @@
  const api=factory();if(typeof module==='object'&&module.exports)module.exports=api;else root.CaveTerrain=api;
 })(typeof window==='object'?window:globalThis,()=>{
  'use strict';
- const HALF=1800,LEVEL=55,NAV_STEP=60,NAV_SIZE=2*HALF/NAV_STEP,NAV_RADIUS=34,PLAYER_RADIUS=30,WALL_EPS=.05;
+ const HALF=1800,LEVEL=55,NAV_STEP=60,NAV_SIZE=2*HALF/NAV_STEP,NAV_RADIUS=34,PLAYER_RADIUS=12,WALL_EPS=.05;
  const clamp=(v,lo,hi)=>Math.max(lo,Math.min(hi,v));
  const smooth=t=>{t=clamp(t,0,1);return t*t*(3-2*t)};
  function rng(seed){
@@ -152,25 +152,30 @@
   }
   // Verifica a faixa da face que está realmente acima dos pés. Ao
   // cair da plataforma, a face torna-se ativa só depois de sair do topo.
-  function wallContact(w,x,z,feet,r){
-   const h=feet+WALL_EPS,da=w.hi0-h,db=w.hi1-h;
+  function wallContact(w,x,z,feet,r,support,base){
+   // Se o jogador está sobre uma rampa, o apoio do corpo acompanha
+   // a rampa até o contato. Assim o encontro com o patamar no topo
+   // não cria uma quina invisível no caminho de subida.
+   const riseAt=(px,pz)=>support.axis?Math.max(0,elevation(support,px,pz)-base):0;
+   const h=feet+WALL_EPS,da=w.hi0-h-riseAt(w.x0,w.z0),db=w.hi1-h-riseAt(w.x1,w.z1);
    if(da<=0&&db<=0)return null;
    let u=0,v=1;
    if(da<=0)u=da/(da-db);
    else if(db<=0)v=da/(da-db);
    const q=nearestOnWall(w,x,z,u,v),side=q.dx*w.nx+q.dz*w.nz;
-   // Sobre a plataforma alta (ou sobre o lado alto de uma rampa),
-   // o corpo pode passar pela borda para baixo. No fim do segmento,
-   // o teste circular também cobre cantos diagonais.
-   if(side<-.0001&&q.t>=u&&q.t<=v)return null;
+   // Só a face exposta para o lado baixo bloqueia o jogador. A ponta
+   // da faixa acima dos pés NÃO é uma quina sólida: numa rampa ela
+   // avança junto com o piso e não deve bloquear quem já está em cima.
+   // Quinas reais são cobertas pela união das faces do lado baixo.
+   if(side<-.0001)return null;
    const dist=Math.hypot(q.dx,q.dz);
    if(dist>=r-.0001)return null;
    return {depth:r-dist,nx:dist>1e-6?q.dx/dist:w.nx,nz:dist>1e-6?q.dz/dist:w.nz,wall:w};
   }
   function playerContacts(x,z,feet,r=PLAYER_RADIUS){
-   const hits=[];
+   const hits=[],support=surface(x,z),base=elevation(support,x,z);
    for(const w of nearbyWalls(x,z,r)){
-    const hit=wallContact(w,x,z,feet,r);if(hit)hits.push(hit);
+    const hit=wallContact(w,x,z,feet,r,support,base);if(hit)hits.push(hit);
    }
    return hits;
   }
@@ -245,10 +250,9 @@
     attempt(actor.x+dx,actor.y);attempt(actor.x,actor.y+dz);
    }
   }
-  // O raio engloba todo o AnimMan vivo (incluindo a extensão dos
-  // braços/pernas das animações), não apenas os pés. Ao deixar uma
-  // plataforma, a gravidade é preservada e a face empurra o corpo
-  // para o lado baixo antes que ele penetre a pedra.
+  // Raio compacto, próximo da largura do tronco do AnimMan; a extensão
+  // de braços e pernas durante uma animação não aumenta a colisão.
+  // Ao cair de uma borda, a face exposta separa o corpo da pedra.
   function walkPlayer(p,dx,dz,r=PLAYER_RADIUS){
    const steps=Math.max(1,Math.ceil(Math.hypot(dx,dz)/4));
    const feet=()=>p.airborne||p.jump>0?Math.max(p.airY,at(p.x,p.y)):at(p.x,p.y);

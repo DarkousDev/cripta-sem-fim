@@ -113,7 +113,7 @@ test('queda rente à parede não atravessa a face, mesmo soltando o controle na 
 test('quinas diagonais bloqueiam o corpo sem impedir deslizar junto à parede',()=>{
  const t=Cave.generate(4),r=Cave.PLAYER_RADIUS;
  // Quina convexa com plataforma alta em (-x,+z) nesta semente.
- const corner={x:-800,y:520},p={x:corner.x+27,y:corner.y-11,airY:110,jump:0,jumpV:0,airborne:false};
+ const corner={x:-800,y:520},p={x:corner.x+r*.9,y:corner.y-r*.36,airY:110,jump:0,jumpV:0,airborne:false};
  assert.equal(t.at(p.x,p.y),110);assert.equal(t.at(corner.x-40,corner.y+40),220);
  assert.equal(t.canStand(p.x,p.y,r),false);
  t.walkPlayer(p,0,0);t.advancePlayer(p,1/60);
@@ -141,6 +141,52 @@ test('raio que protege o corpo mantém todas as rampas percorríveis nos dois se
    }
    assert.ok(Math.hypot(end.x-p.x,end.y-p.y)<.1,'rampa bloqueada '+seed);
    assert.ok(Math.abs(p.airY-t.at(end.x,end.y))<.05);
+  }
+ }
+});
+test('passagens rentes à rampa ficam livres, sem subir a face lateral',()=>{
+ const radius=Cave.PLAYER_RADIUS;
+ assert.equal(radius,12,'volume compacto do corpo, nunca a extensão dos membros');
+ for(const seed of [0,4,44,99,149,2026]){
+  const t=Cave.generate(seed);
+  for(const r of t.ramps)for(const side of [-1,1]){
+   const point=(long,gap)=>r.axis==='x'?{x:r.foot+r.dir*long,y:r.center+side*(r.width/2+gap)}:{x:r.center+side*(r.width/2+gap),y:r.foot+r.dir*long};
+   const actor=(long,gap)=>{const a=point(long,gap);return {...a,airY:t.at(a.x,a.y),airborne:false,jump:0,jumpV:0}};
+   const transverse=a=>side*((r.axis==='x'?a.y:a.x)-r.center)-r.width/2;
+   const longitudinal=a=>r.dir*((r.axis==='x'?a.x:a.y)-r.foot);
+   const dx=r.axis==='x'?r.dir:0,dz=r.axis==='z'?r.dir:0;
+   // Andar no piso inferior a 15 unidades da face (a colisão de 30
+   // empurrava o personagem para longe). Voltar pela mesma passagem.
+   const outside=actor(-40,15);
+   for(const sign of [1,-1]){
+    const end=sign>0?r.length-40:-40;
+    for(let i=0;i<400&&sign*(end-longitudinal(outside))>.1;i++){
+     const d=Math.min(4,Math.abs(end-longitudinal(outside)));
+     t.walkPlayer(outside,dx*d*sign,dz*d*sign);t.advancePlayer(outside,1/60);
+     assert.ok(Math.abs(transverse(outside)-15)<.05,'barreira invisível ao lado da rampa '+seed+'/'+r.id);
+     assert.equal(outside.airY,r.low);
+    }
+    assert.ok(Math.abs(longitudinal(outside)-end)<.1,'passagem lateral bloqueada');
+   }
+   // Subir e descer quase na borda do lado alto, sem um repulsor
+   // invisível criado pela altura crescente da própria rampa.
+   const on=actor(-40,-4);
+   for(const sign of [1,-1]){
+    const end=sign>0?r.length+40:-40;
+    for(let i=0;i<500&&sign*(end-longitudinal(on))>.1;i++){
+     const d=Math.min(4,Math.abs(end-longitudinal(on)));
+     t.walkPlayer(on,dx*d*sign,dz*d*sign);t.advancePlayer(on,1/60);
+     assert.ok(Math.abs(transverse(on)+4)<.05,'borda alta empurrou o jogador '+seed+'/'+r.id);
+     assert.equal(on.airborne,false);
+    }
+    assert.ok(Math.abs(longitudinal(on)-end)<.1,'borda transitável bloqueada');
+   }
+   // A face de pedra continua sólida: tentar entrar pelo lado
+   // baixo no meio da rampa não pode teletransportar para o topo.
+   const a=actor(r.length*.6,35),lx=r.axis==='x'?0:-side,lz=r.axis==='x'?-side:0;
+   for(let i=0;i<35;i++){t.walkPlayer(a,lx*4,lz*4);t.advancePlayer(a,1/60);}
+   assert.equal(a.airY,r.low);assert.ok(transverse(a)>=radius-.05&&transverse(a)<radius+.1);
+   assert.equal(t.playerContacts(a.x,a.y,a.airY).length,0);
   }
  }
 });
