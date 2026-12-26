@@ -386,3 +386,82 @@ test('quebrar pote concede 20–50 de ouro ou XP uma única vez',()=>{
  assert.equal(p.gold,20);assert.equal(p.xp,50);
  assert.equal(Interactions.JAR_COUNT,45);assert.equal(Interactions.JARS_NEAR_START,8);assert.ok(Interactions.JAR_SPACING>=80);
 });
+
+test('preço dos baús pagos segue 30, 50, 75, 105, 140 e não cresce em baús gratuitos',()=>{
+ const p={gold:1000,paidChests:0,chestCost:Interactions.chestPrice(0),it:{}};
+ const costs=[30,50,75,105,140,180,225];
+ for(let i=0;i<costs.length;i++){
+  assert.equal(p.chestCost,costs[i]);
+  const paid={free:false,opened:false},prev=p.gold;
+  assert.deepEqual(Interactions.payChest(p,paid),{ok:true,free:false,masterKey:false,paid:costs[i]});
+  assert.equal(p.gold,prev-costs[i]);assert.equal(p.paidChests,i+1);
+  assert.equal(Interactions.payChest(p,paid).ok,false);
+  const cost=p.chestCost,amount=p.gold;
+  assert.deepEqual(Interactions.payChest(p,{free:true,lidOpen:true}),{ok:true,free:true,masterKey:false,paid:0});
+  assert.equal(p.chestCost,cost);assert.equal(p.gold,amount);assert.equal(p.paidChests,i+1);
+ }
+});
+test('Chave mestra segue bônus de 10% × 1,3 por nível, não cobra ouro nem permite rerrolar',()=>{
+ assert.equal(Interactions.masterKeyChance(0),0);
+ assert.equal(Interactions.masterKeyChance(1),.10);
+ assert.equal(Interactions.masterKeyChance(2),.13);
+ assert.ok(Math.abs(Interactions.masterKeyChance(3)-.169)<1e-10);
+ assert.ok(Interactions.masterKeyChance(Interactions.MASTER_KEY_MAX)<1);
+ const p={gold:0,paidChests:0,chestCost:30,it:{masterKey:1}};
+ const lucky={opened:false};
+ assert.deepEqual(Interactions.payChest(p,lucky,()=>.099),{ok:true,free:true,masterKey:true,paid:0});
+ assert.equal(p.gold,0);assert.equal(p.chestCost,30);assert.equal(p.paidChests,0);
+ const locked={opened:false};
+ assert.deepEqual(Interactions.payChest(p,locked,()=>.12),{ok:false,reason:'gold'});
+ assert.deepEqual(Interactions.payChest(p,locked,()=>{throw Error('rerolou!')}),{ok:false,reason:'gold'});
+ assert.equal(locked.opened,false);
+ p.it.masterKey=2;
+ assert.equal(Interactions.payChest(p,locked,()=>{throw Error('rerolou!')}).masterKey,true);
+ const unlucky={opened:false};p.gold=30;
+ assert.equal(Interactions.payChest(p,unlucky,()=>.99).paid,30);
+ assert.equal(p.chestCost,50);assert.equal(p.gold,0);
+});
+test('chefes sempre deixam baús; elites têm 20%; mapa mantém seis baús grátis distintos',()=>{
+ for(const boss of ['BOCARRINHA','LINGUAZINHA'])assert.equal(Interactions.dropsChest({boss},()=>{throw Error('boss não deve sortear')}),true);
+ assert.equal(Interactions.dropsChest({elite:1},()=>.19999),true);
+ assert.equal(Interactions.dropsChest({elite:1},()=>.20),false);
+ assert.equal(Interactions.dropsChest({},()=>0),false);
+ const chests=Array.from({length:55},()=>({free:false,opened:false,lidOpen:false}));
+ Interactions.scatterFreeChests(chests,Cave.rng(35));
+ assert.equal(chests.length,55);assert.equal(chests.filter(c=>c.free).length,6);
+ assert.ok(chests.every(c=>!c.opened&&!c.lidOpen));
+ const terrain=Cave.generate(44),p={x:0,y:0,airY:0,hp:100},drop={x:24,y:0,free:true,lidOpen:true,opened:false};
+ assert.equal(Interactions.nearest(terrain,p,[drop],[]).object,drop);
+ Interactions.payChest({gold:0,chestCost:30,it:{}},drop);
+ assert.equal(Interactions.nearest(terrain,p,[drop],[]),null,'drop já coletado');
+});
+test('variantes do baú mantêm madeira, douram ferragens e articulam tampa sem alterar o modelo pago',()=>{
+ const VM=require('../game/chest-model.js'),fs=require('node:fs'),path=require('node:path');
+ const glb=fs.readFileSync(path.join(__dirname,'../game/assets/props/chest.glb'));
+ const gltf=JSON.parse(glb.subarray(20,20+glb.readUInt32LE(12)).toString());
+ const model=new THREE.Group(),wood=new THREE.MeshStandardMaterial({color:0x9a5b2b});
+ // Reconstrói os limites das peças do GLB para testar a articulação real,
+ // sem carregar a textura ou depender de um navegador no CI.
+ for(const [i,node] of gltf.nodes.entries())if(node.mesh!==undefined){
+  const parent=gltf.nodes.find(n=>n.children?.includes(i)),a=gltf.accessors[gltf.meshes[node.mesh].primitives[0].attributes.POSITION];
+  const min=new THREE.Vector3(...a.min).add(new THREE.Vector3(...parent.matrix.slice(12,15))).multiplyScalar(20);
+  const max=new THREE.Vector3(...a.max).add(new THREE.Vector3(...parent.matrix.slice(12,15))).multiplyScalar(20);
+  const bounds=new THREE.Box3(min,max),mesh=new THREE.Mesh(new THREE.BoxGeometry(...bounds.getSize(new THREE.Vector3()).toArray()),wood);
+  mesh.position.copy(bounds.getCenter(new THREE.Vector3()));mesh.name=node.name;model.add(mesh);
+ }
+ const {closed,opened}=VM.variants(THREE,model);
+ assert.equal(model.getObjectByName('Object_25').material,wood);
+ assert.equal(closed.getObjectByName('Object_5').material,wood);
+ assert.equal(closed.getObjectByName('Object_7').material,wood);
+ assert.equal(closed.getObjectByName('Object_25').material.name,'Ferragens douradas');
+ assert.equal(closed.getObjectByName('Object_15').material.name,'Ferragens douradas');
+ const hinge=opened.getObjectByName('Tampa articulada');
+ assert.ok(hinge&&hinge.rotation.x>Math.PI/2);
+ assert.equal(opened.getObjectByName('Object_7').parent,hinge);
+ assert.equal(opened.getObjectByName('Object_27').parent,hinge);
+ assert.equal(opened.getObjectByName('Object_25').visible,false);
+ const closedBox=new THREE.Box3().setFromObject(closed),openBox=new THREE.Box3().setFromObject(opened);
+ assert.ok(openBox.max.y>closedBox.max.y+9);
+ assert.ok(openBox.min.y>=closedBox.min.y-1e-5);
+ assert.equal(VM.fallback(THREE,true,true).getObjectByName('Tampa articulada').rotation.x,VM.OPEN_ANGLE);
+});

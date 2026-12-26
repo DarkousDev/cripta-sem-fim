@@ -66,6 +66,7 @@ window.__threeReady.catch(error => {
 <script src="minimap.js"></script>
 <script src="combat.js"></script>
 <script src="interactions.js"></script>
+<script src="chest-model.js"></script>
 <script>
 window.__threeReady.then(() => {
 const $=id=>document.getElementById(id),cv=$('c'),menu=$('menu');
@@ -91,9 +92,10 @@ const ITEMS={
  olho:{n:'Olho afiado',i:'👁️',d:'+8% de chance de dano dobrado'},
  erva:{n:'Erva curativa',i:'🌿',d:'Recupera 1 de vida por segundo'},
  proj:{n:'Aljava mágica',i:'✳️',d:'+1 projétil ou golpe extra',m:3},
- area:{n:'Lente arcana',i:'⭕',d:'+18% de área (katana, bastão e fogo)',m:5}};
+ area:{n:'Lente arcana',i:'⭕',d:'+18% de área (katana, bastão e fogo)',m:5},
+ masterKey:{n:'Chave mestra',i:'🗝️',d:'10% de chance de abrir um baú de graça',m:window.CaveInteractions.MASTER_KEY_MAX}};
 let W,H,p,foes,shots,gems,goldDrops,chests,jars,fx,staffSpin,t,kills,spawnT,ev,horde,warn,msg,state='menu',keys={},touch=null,last=0;
-const Cave=window.CaveTerrain,Combat=window.CaveCombat,Mantle=window.CaveMantle,Interactions=window.CaveInteractions;
+const Cave=window.CaveTerrain,Combat=window.CaveCombat,Mantle=window.CaveMantle,Interactions=window.CaveInteractions,ChestVisual=window.CaveChestModel;
 let terrain=Cave.generate(Date.now()>>>0),terrainView;
 const ground=(x,y)=>terrain.at(x,y);
 const playerHeight=()=>p.airY;
@@ -105,20 +107,30 @@ const stat={
  dmg:()=>1+bonus('dano'),proj:()=>lv(p.it,'proj'),area:()=>1+.18*lv(p.it,'area'),
  arm:()=>bonus('arm'),cd:()=>Math.pow(.92,lv(p.it,'amp'))*(1-bonus('rec')),vel:()=>1+bonus('vel')};
 // Mantém jarros e baús separados, inclusive baús grátis derrubados por elites.
-function chestSpotClear(x,y){
- return terrain.canStand(x,y,35)&&(!jars||jars.every(j=>Math.hypot(x-j.x,y-j.y)>=58)) &&
-        (!chests||chests.every(c=>Math.hypot(x-c.x,y-c.y)>=40));
+function chestSpotClear(x,y,lidOpen=false){
+ return terrain.canStand(x,y,35)&&(!jars||jars.every(j=>j.broken||Math.hypot(x-j.x,y-j.y)>=58)) &&
+        (!chests||chests.every(c=>c.opened||Math.hypot(x-c.x,y-c.y)>=(lidOpen||c.lidOpen?50:40)));
 }
 function jarSpotClear(x,y){
- return terrain.canStand(x,y,23)&&(!chests||chests.every(c=>Math.hypot(x-c.x,y-c.y)>=58)) &&
+ return terrain.canStand(x,y,23)&&(!chests||chests.every(c=>c.opened||Math.hypot(x-c.x,y-c.y)>=58)) &&
         (!jars||jars.every(j=>Math.hypot(x-j.x,y-j.y)>=Interactions.JAR_SPACING));
 }
-function addChest(x,y,free=false){
- if(chestSpotClear(x,y)){chests.push({x,y,free,opened:false});return true;}
- // Procura um ponto livre ao redor da posição original.
- for(let r=48;r<=144;r+=24)for(let i=0;i<16;i++){
-  const a=i*Math.PI/8,xx=x+Math.cos(a)*r,yy=y+Math.sin(a)*r;
-  if(chestSpotClear(xx,yy)){chests.push({x:xx,y:yy,free,opened:false});return true;}
+function addChest(x,y,free=false,lidOpen=false){
+ const place=(xx,yy)=>{chests.push({x:xx,y:yy,free,lidOpen,opened:false});return true};
+ if(chestSpotClear(x,y,lidOpen))return place(x,y);
+ // Prioriza um local livre na mesma superfície que o inimigo.
+ for(let r=48;r<=(lidOpen?384:144);r+=24)for(let i=0;i<24;i++){
+  const a=i*Math.PI/12,xx=x+Math.cos(a)*r,yy=y+Math.sin(a)*r;
+  if(chestSpotClear(xx,yy,lidOpen)&&(!lidOpen||terrain.clearPath(x,y,xx,yy)))return place(xx,yy);
+ }
+ // Um drop de boss nunca é descartado porque a posição do inimigo estava ocupada.
+ if(lidOpen){
+  const nav=terrain.navigation();let best=null,bestD=Infinity;
+  for(let i=0;i<nav.valid.length;i++)if(nav.valid[i]){
+   const q=nav.point(i),d=Math.hypot(q.x-x,q.y-y,ground(q.x,q.y)-ground(x,y));
+   if(d<bestD&&chestSpotClear(q.x,q.y,true)){best=q;bestD=d}
+  }
+  if(best)return place(best.x,best.y);
  }
  return false;
 }
@@ -133,11 +145,11 @@ function addJar(x,y){
 function start(){
  if(riggedHero)riggedHero.reset();
  rebuildTerrain((Math.random()*4294967296)>>>0);terrain.navigation();
- p={x:0,y:0,hp:100,max:100,lvl:1,xp:0,need:8,gold:0,chestCost:25,w:{adaga:1},r:{},it:{},cd:{},inv:0,a:0,jump:0,jumpV:0,airborne:false,fallPeak:null,airY:ground(0,0)};
+ p={x:0,y:0,hp:100,max:100,lvl:1,xp:0,need:8,gold:0,paidChests:0,chestCost:Interactions.chestPrice(0),w:{adaga:1},r:{},it:{},cd:{},inv:0,a:0,jump:0,jumpV:0,airborne:false,fallPeak:null,airY:ground(0,0)};
  foes=[];shots=[];gems=[];goldDrops=[];chests=[];jars=[];fx=[];staffSpin=null;t=kills=spawnT=ev=horde=warn=0;keys={};touch=null;yaw=Math.PI;lx=ly=face=0;cameraPose=null;moveBlend=0;
  const random=Cave.rng(terrain.seed^0x8a923);
  function populate(count,near,place){for(let i=0;i<count;i++)for(let attempt=0;attempt<30;attempt++){const pt=terrain.scatter(random,i<near);if(place(pt.x,pt.y))break}}
- populate(55,10,addChest);populate(Interactions.JAR_COUNT,Interactions.JARS_NEAR_START,addJar);
+ populate(55,10,addChest);Interactions.scatterFreeChests(chests,random);populate(Interactions.JAR_COUNT,Interactions.JARS_NEAR_START,addJar);
  menu.hidden=true;state='play';$('top').hidden=false;$('minimap').hidden=false;slots();
 }
 function screen(title,text,opts){
@@ -162,13 +174,12 @@ function levelUp(){
 }
 function openChest(chest){
  if(chest.opened||state!=='play')return;
- if(!chest.free&&p.gold<p.chestCost){msg='OURO INSUFICIENTE';warn=t+2;return}
- if(!chest.free){p.gold-=p.chestCost;p.chestCost=Math.ceil(p.chestCost*1.6)}
- chest.opened=true;chest.openAnim=1;
+ const payment=Interactions.payChest(p,chest);
+ if(!payment.ok){if(payment.reason==='gold'){msg='OURO INSUFICIENTE';warn=t+2}return}
  const pool=[];for(const k in ITEMS){const l=lv(p.it,k);if(l<(ITEMS[k].m||9))pool.push({k,own:p.it,type:'Item',l,...ITEMS[k]})}
- if(!pool.length){p.gold+=chest.free?0:Math.floor(p.chestCost*.25);msg='BAÚ VAZIO: ITENS NO MÁXIMO';warn=t+3;return}
+ if(!pool.length){p.gold+=payment.paid?Math.floor(p.chestCost*.25):0;msg='BAÚ VAZIO: ITENS NO MÁXIMO';warn=t+3;return}
  const pick=[];while(pick.length<3&&pool.length)pick.push(pool.splice(Math.random()*pool.length|0,1)[0]);
- state='chest';keys={};screen(chest.free?'Baú grátis!':'Baú aberto!', 'Escolha um item de upgrade',pick.map(o=>[`${o.i} <strong>${o.n}</strong> (${o.l?'nível '+(o.l+1):'novo'})<br>${o.d}`,()=>{o.own[o.k]=o.l+1;if(o.k=='cor'){p.max+=25;p.hp=Math.min(p.max,p.hp+25)}menu.hidden=true;state='play';slots()}]));
+ state='chest';keys={};screen(payment.masterKey?'Chave mestra: baú grátis!':payment.free?'Baú grátis!':'Baú aberto!', 'Escolha um item de upgrade',pick.map(o=>[`${o.i} <strong>${o.n}</strong> (${o.l?'nível '+(o.l+1):'novo'})<br>${o.k==='masterKey'?Interactions.masterKeyLabel(o.l+1)+' de chance de abrir um baú de graça'+(o.l?' (antes '+Interactions.masterKeyLabel(o.l)+')':''):o.d}`,()=>{o.own[o.k]=o.l+1;if(o.k=='cor'){p.max+=25;p.hp=Math.min(p.max,p.hp+25)}menu.hidden=true;state='play';slots()}]));
 }
 const EVENTS=[[240],[420,'BOCARRINHA'],[600],[840,'LINGUAZINHA']];
 function spawn(boss){
@@ -182,7 +193,7 @@ function hurt(e,base){
  let d=base*stat.dmg();if(Math.random()<.08*lv(p.it,'olho'))d*=2;
  const dealt=Math.min(d,e.hp);e.hp-=d;e.hit=.1;
  p.hp=Math.min(p.max,p.hp+dealt*bonus('roubo',.03));
- if(e.hp<=0){kills++;gems.push({x:e.x,y:e.y,v:e.boss?25:e.elite?3:1});const value=e.boss?18+Math.random()*12|0:e.elite?8+Math.random()*8|0:1+Math.random()*3|0;goldDrops.push({x:e.x,y:e.y,v:value,pull:0});if(e.elite&&Math.random()<.20)addChest(e.x,e.y,true);}
+ if(e.hp<=0){kills++;gems.push({x:e.x,y:e.y,v:e.boss?25:e.elite?3:1});const value=e.boss?18+Math.random()*12|0:e.elite?8+Math.random()*8|0:1+Math.random()*3|0;goldDrops.push({x:e.x,y:e.y,v:value,pull:0});if(Interactions.dropsChest(e))addChest(e.x,e.y,true,true);}
 }
 const near=()=>foes.filter(e=>e.hp>0&&Math.hypot(e.x-p.x,e.y-p.y)<1100).sort((a,b)=>Math.hypot(a.x-p.x,a.y-p.y)-Math.hypot(b.x-p.x,b.y-p.y)).find(e=>terrain.clearPath(p.x,p.y,e.x,e.y));
 function blast(px,py,r,dmg,c){foes.forEach(e=>{if(Math.hypot(e.x-px,e.y-py)<r+e.r&&terrain.clearPath(px,py,e.x,e.y))hurt(e,dmg)});fx.push({x:px,y:py,r,c,t:.2})}
@@ -277,7 +288,7 @@ function update(dt){
 const clock=()=>`${String(t/60|0).padStart(2,'0')}:${String(t%60|0).padStart(2,'0')}`;
 const R=new THREE.WebGLRenderer({canvas:cv,antialias:true}),scene=new THREE.Scene(),cam=new THREE.PerspectiveCamera(45,1,1,4000);
 // Modelos externos, atualizados individualmente pelo launcher.
-let chestModel=null,jarModel=null,riggedHero=null,chestBounds=null;
+let chestModel=null,freeChestModel=null,droppedChestModel=null,droppedChestHeight=28,jarModel=null,riggedHero=null,chestBounds=null;
 const gltfScript=document.createElement('script');
 gltfScript.src='vendor/GLTFLoader.js';
 gltfScript.onload=()=>{
@@ -295,7 +306,11 @@ gltfScript.onload=()=>{
    ready(root);
   },undefined,err=>console.warn('Modelo indisponível: '+file,err));
  }
- prop('assets/props/chest.glb',()=>20,model=>{chestModel=model;model.updateMatrixWorld(true);chestBounds=new THREE.Box3().setFromObject(model).getSize(new THREE.Vector3());});
+ prop('assets/props/chest.glb',()=>20,model=>{
+  chestModel=model;model.updateMatrixWorld(true);chestBounds=new THREE.Box3().setFromObject(model).getSize(new THREE.Vector3());
+  const variants=ChestVisual.variants(THREE,model);freeChestModel=variants.closed;droppedChestModel=variants.opened;
+  droppedChestHeight=new THREE.Box3().setFromObject(droppedChestModel).max.y;
+ });
  prop('assets/props/jar.glb',size=>13.65/Math.max(size.y,.0001),model=>jarModel=model);
  window.loadShinobi(THREE,loader).then(rig=>{
   if(!rig)return;hero.add(rig.root);body.visible=false;legs.forEach(l=>l.visible=false);riggedHero=rig;
@@ -370,8 +385,8 @@ function onGround(object,x,y,rotation=0,offset=0){
 // acompanham o modelo carregado, não aumentam o obstáculo para caminhar.
 function chestSupports(){
  const size=chestBounds||{x:27,y:17,z:21};
- return chests.filter(ch=>!ch.opened&&Math.hypot(ch.x-p.x,ch.y-p.y)<65&&!terrain.rampAt(ch.x,ch.y)).map(ch=>({
-  x:ch.x,y:ch.y,h:ground(ch.x,ch.y)+.5+size.y,hx:Math.max(4,size.x*.40),hz:Math.max(4,size.z*.40),edgeHx:size.x*.5,edgeHz:size.z*.5,valid:()=>!ch.opened
+ return chests.filter(ch=>!ch.opened&&!ch.lidOpen&&Math.hypot(ch.x-p.x,ch.y-p.y)<65&&!terrain.rampAt(ch.x,ch.y)).map(ch=>({
+  x:ch.x,y:ch.y,h:ground(ch.x,ch.y)+.5+size.y,hx:Math.max(4,size.x*.40),hz:Math.max(4,size.z*.40),edgeHx:size.x*.5,edgeHz:size.z*.5,valid:()=>!ch.opened&&!ch.lidOpen
  }));
 }
 // Aproxima os props sólidos para o ragdoll; o movimento vivo e a coleta
@@ -386,7 +401,10 @@ function deathProps(){
   const center=box.getCenter(new THREE.Vector3()).applyQuaternion(pose.quaternion).add(pose.position);
   out.push({type,position:center.toArray(),rotation:pose.quaternion.toArray(),size:box.getSize(new THREE.Vector3()).toArray()});
  }
- for(const ch of chests)if(!ch.opened)addProp(ch,chestBox,'chest',Math.sin(t*1.2+ch.x)*.05);
+ for(const ch of chests)if(!ch.opened){
+  const bounds=chestBox.clone();if(ch.lidOpen)bounds.max.y=bounds.min.y+(bounds.max.y-bounds.min.y)*.70;
+  addProp(ch,bounds,'chest',Math.sin(t*1.2+ch.x)*.05);
+ }
  for(const j of jars)if(!j.broken)addProp(j,jarBox,'jar',Math.sin(t*1.8+j.x)*.12);
  return out;
 }
@@ -447,7 +465,7 @@ function drawInteraction(){
  const target=state==='play'?Interactions.nearest(terrain,p,chests,jars):null;
  if(!target){interactionPrompt.hidden=true;return}
  const {object,kind}=target;
- const h=ground(object.x,object.y)+(kind==='chest'?(chestBounds?.y||17):13.65)+8;
+ const h=ground(object.x,object.y)+(kind==='chest'?(object.lidOpen?droppedChestHeight:(chestBounds?.y||17)):13.65)+8;
  interactionPoint.set(object.x,h,object.y).project(cam);
  if(Math.abs(interactionPoint.x)>1||Math.abs(interactionPoint.y)>1||Math.abs(interactionPoint.z)>1||
     !terrain.cameraClear(cam.position.x,cam.position.z,cam.position.y,object.x,object.y,h,1)){
@@ -456,7 +474,7 @@ function drawInteraction(){
  const rect=cv.getBoundingClientRect();
  interactionPrompt.style.left=rect.left+(interactionPoint.x+1)*rect.width*.5+'px';
  interactionPrompt.style.top=rect.top+(1-interactionPoint.y)*rect.height*.5+'px';
- interactionLabel.textContent=kind==='chest'?'abrir o Baú':'quebrar o pote';
+ interactionLabel.textContent=kind==='chest'?(object.lidOpen?'coletar recompensa':object.free?'abrir o Baú grátis':'abrir o Baú'):'quebrar o pote';
  interactionPrompt.hidden=false;
 }
 function draw(dt){
@@ -495,7 +513,13 @@ function draw(dt){
  done(bones,a);done(elites,b);
  let n=0;for(const g of gems){if(n==600)break;put(gemMesh,n++,g.x,ground(g.x,g.y)+7,g.y,t*3,g.v>3?2.2:g.v>1?1.5:1)}done(gemMesh,n);
  let gn=0;for(const g of goldDrops){if(gn>=600)break;put(goldMesh,gn++,g.x,ground(g.x,g.y)+8,g.y,t*4,1.25)}done(goldMesh,gn);
- for(const ch of chests){if(ch.opened)continue;const o=chestModel?take(ch.free?'freeChestModel':'chestModel',()=>chestModel.clone()):take(ch.free?'freeChest':'chest',()=>{const g=new THREE.Group();add(g,box(25,16,19),ch.free?'#65d6a5':'#9a5b2b',0,9,0);add(g,box(27,4,21),'#e9b44c',0,1,0);add(g,box(8,5,2),'#ffe28a',0,9,10);return g});onGround(o,ch.x,ch.y,Math.sin(t*1.2+ch.x)*.05,.5)}
+ for(const ch of chests){
+  if(ch.opened)continue;
+  const model=ch.lidOpen?droppedChestModel:ch.free?freeChestModel:chestModel;
+  const variant=ch.lidOpen?'drop':ch.free?'free':'paid';
+  const o=take('chest-'+variant+(model?'-glb':'-fallback'),()=>model?model.clone():ChestVisual.fallback(THREE,ch.free,ch.lidOpen));
+  onGround(o,ch.x,ch.y,Math.sin(t*1.2+ch.x)*.05,.5);
+ }
  for(const j of jars){const o=take(jarModel?'jarModel':'jar',()=>jarModel?jarModel.clone():(()=>{const g=new THREE.Group();add(g,cyl(7,9,18,8),'#a96f45',0,9,0);add(g,cyl(8,7,3,8),'#d5a16c',0,18,0);g.scale.setScalar(.65);return g})());onGround(o,j.x,j.y,Math.sin(t*1.8+j.x)*.12,.5)}
 
  for(const s of shots){
@@ -536,7 +560,7 @@ const link=(u,n)=>`<a style="color:#7fd1c1" href="${u}" target="_blank" rel="noo
 const back=['Voltar',()=>mainMenu()];
 function mainMenu(){if(riggedHero)riggedHero.reset();state='menu';p=null;warn=0;$('warn').textContent='';$('top').hidden=true;$('minimap').hidden=true;
  screen('Cripta sem Fim','Sobreviva o máximo que puder',[['Jogar',start],['Como jogar',howTo],['Créditos',credits]])}
-function howTo(){screen('Como jogar','Você só se move: as armas miram e atacam sozinhas.<br><br><b>PC:</b> WASD anda; Espaço pula ou escala uma borda próxima na direção do movimento; E abre baús ou quebra potes próximos; arraste o mouse, ou use Q, R e setas ← →, para girar a câmera. Esc pausa.<br><b>Celular:</b> lado esquerdo anda, lado direito gira.<br><br>Explore os grandes setores planos em quatro níveis. Use as rampas para subir entre os níveis ou escale bordas de até 2 m e baús fechados. Você também pode descer pelas rampas ou cair das bordas.<br><br>Colete XP. Ao subir de nível escolha armas ou anéis; itens de upgrade vêm dos baús. Baús custam 25 ouros e ficam 60% mais caros a cada abertura. Jarros dão 20–50 de ouro ou XP.<br>Hordas nos minutos 4 e 10. Bocarrinha no 7 e Linguazinha no 14.',[back])}
+function howTo(){screen('Como jogar','Você só se move: as armas miram e atacam sozinhas.<br><br><b>PC:</b> WASD anda; Espaço pula ou escala uma borda próxima na direção do movimento; E abre baús ou quebra potes próximos; arraste o mouse, ou use Q, R e setas ← →, para girar a câmera. Esc pausa.<br><b>Celular:</b> lado esquerdo anda, lado direito gira.<br><br>Explore os grandes setores planos em quatro níveis. Use as rampas para subir entre os níveis ou escale bordas de até 2 m e baús fechados. Você também pode descer pelas rampas ou cair das bordas.<br><br>Colete XP. Ao subir de nível escolha armas ou anéis; itens de upgrade vêm dos baús. Baús pagos custam 30, 50, 75, 105 ouros e assim por diante. A Chave mestra pode abrir um baú gratuitamente; baús grátis nunca aumentam o preço. Elites podem derrubar baús grátis e chefes sempre derrubam. Jarros dão 20–50 de ouro ou XP.<br>Hordas nos minutos 4 e 10. Bocarrinha no 7 e Linguazinha no 14.',[back])}
 function credits(){screen('Créditos',`<b>Ideia e design do jogo</b><br>Kevin Campos Silva<br><br><b>Programação</b><br>feita com o Claude (IA da Anthropic)<br><br><b>Modelo atual</b><br>AnimMan e corrida — arquivo Correr.fbx fornecido pelo proprietário do projeto<br><br><b>Samurai de reserva</b><br>${link('https://sketchfab.com/3d-models/low-poly-samurai-c-sucker-punch-f80709bf9e4f442e98ee1eb233c584dd','Low-Poly Samurai C (Sucker Punch)')}<br>por ${link('https://sketchfab.com/DavidA3D','DavidA3D')}<br>Licença ${link('https://creativecommons.org/licenses/by-nc/4.0/','CC BY-NC 4.0')}<br>Adaptado: pernas separadas para animação, cores e tamanho ajustados<br><br><b>Motor 3D</b><br>${link('https://threejs.org','three.js')} (licença MIT)<br>cannon-es 0.20.0 — física (MIT)<br><br><small>Versão de testes, sem fins comerciais.</small>`,[back])}
 mainMenu();
 requestAnimationFrame(loop);
