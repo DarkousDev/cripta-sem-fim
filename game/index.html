@@ -19,14 +19,14 @@ canvas{display:block;width:100%;height:100%;touch-action:none}
 .s b{position:absolute;right:-2px;bottom:-4px;font-size:11px}
 #menu{position:fixed;inset:0;background:#0b171bc0;display:flex;flex-direction:column;align-items:center;justify-content:safe center;gap:10px;padding:16px;overflow:auto;text-align:center}
 #menu[hidden]{display:none}
-#minimap{position:fixed;top:105px;right:12px;width:148px;height:148px;max-width:24vw;max-height:24vw;border:1px solid #87969a;background:#10171cbb;pointer-events:none;border-radius:3px}
+#minimap{position:fixed;right:calc(env(safe-area-inset-right,0px) + 12px);bottom:calc(env(safe-area-inset-bottom,0px) + 12px);width:min(clamp(156px,26vh,230px),36vw);height:auto;aspect-ratio:1;border:1px solid #fff;background:#000;pointer-events:none;border-radius:0}
 #minimap[hidden]{display:none}
 h1{font-size:34px;color:#e9b44c}
 button{font:inherit;color:inherit;background:#1d383f;border:2px solid #7fd1c1;padding:11px 14px;width:min(100%,360px);text-align:left;cursor:pointer}
 button:hover,button:focus-visible{background:#2a5059;border-color:#e9b44c}
 </style></head><body>
 <canvas id="c"></canvas>
-<canvas id="minimap" width="180" height="180" hidden aria-label="Mapa dos setores e rampas"></canvas>
+<canvas id="minimap" width="480" height="480" hidden aria-label="Minimapa: seta branca do jogador, baús dourados, jarros azuis e elevações em cinza"></canvas>
 <div id="top"><div class="bar"><i id="hp" style="background:#d9534f"></i></div><div class="bar"><i id="xp" style="background:#7fd1c1"></i></div><div id="info"></div><div id="wallet" style="font-size:14px;text-align:center;margin-top:3px"></div><div id="hint" style="font-size:13px;text-align:center;color:#e9b44c;min-height:18px"></div><div id="time" style="font-size:28px;text-align:center"></div><div id="slots"></div></div>
 <div id="warn" style="position:fixed;top:28%;width:100%;text-align:center;font-weight:bold;font-size:clamp(18px,5vw,32px);color:#ff6a5a;text-shadow:0 2px 6px #000;pointer-events:none"></div>
 <div id="menu"></div>
@@ -59,6 +59,7 @@ window.__threeReady.catch(error => {
 <script src="character.js"></script>
 <script src="terrain.js"></script>
 <script src="mantle.js"></script>
+<script src="minimap.js"></script>
 <script src="combat.js"></script>
 <script>
 window.__threeReady.then(() => {
@@ -427,19 +428,8 @@ function setDecal(o,f){
  const a=o.geometry.attributes.position,unit=o.userData.unit,h=ground(f.x,f.y);for(let i=0;i<a.count;i++){const x=unit[i*3]*f.r,z=unit[i*3+2]*f.r;const gy=ground(f.x+x,f.y+z);a.setXYZ(i,x,Math.abs(gy-h)>.6*Math.hypot(x,z)+5?h-5:gy+2.5,z)}
  a.needsUpdate=true;o.geometry.computeBoundingSphere();o.position.set(f.x,0,f.y);
 }
-const mapCanvas=$('minimap'),mapCtx=mapCanvas.getContext('2d'),mapBase=document.createElement('canvas');mapBase.width=mapBase.height=180;
-let mapSeed=null;
-function drawMap(){
- const s=180/(Cave.HALF*2),mp=v=>(v+Cave.HALF)*s;
- if(mapSeed!==terrain.seed){
-  mapSeed=terrain.seed;const c=mapBase.getContext('2d');c.clearRect(0,0,180,180);
-  const colors={0:'#263e46',2:'#45646c',4:'#63838a',6:'#8aa5a6'};
-  for(const a of terrain.sectors){c.fillStyle=colors[a.tier];c.fillRect(mp(a.x0),mp(a.z0),(a.x1-a.x0)*s,(a.z1-a.z0)*s);c.strokeStyle='#17252b';c.strokeRect(mp(a.x0),mp(a.z0),(a.x1-a.x0)*s,(a.z1-a.z0)*s);c.fillStyle='#e3ece8';c.font='10px sans-serif';c.textAlign='center';c.fillText(a.tier+'m',mp(a.x),mp(a.z))}
-  for(const r of terrain.ramps){c.fillStyle='#d1ad66';c.fillRect(mp(r.x0),mp(r.z0),(r.x1-r.x0)*s,(r.z1-r.z0)*s)}
- }
- mapCtx.clearRect(0,0,180,180);mapCtx.drawImage(mapBase,0,0);
- mapCtx.fillStyle='#fff5c8';mapCtx.strokeStyle='#17252b';mapCtx.lineWidth=1.8;mapCtx.beginPath();mapCtx.arc(mp(p.x),mp(p.y),3.8,0,Math.PI*2);mapCtx.fill();mapCtx.stroke();
-}
+const minimap=window.CaveMinimap.create($('minimap'),Cave.HALF,Cave.LEVEL);
+function drawMap(){minimap.draw(terrain,p,face,chests,jars);}
 function draw(dt){
  for(const k in pools){pools[k].n=0;pools[k].list.forEach(o=>o.visible=false)}
  if(!p){if(riggedHero)riggedHero.update(dt,false,false,false);done(bones,0);done(elites,0);done(gemMesh,0);done(goldMesh,0);cam.position.set(0,180,275);cam.lookAt(0,20,0);hero.position.set(0,ground(0,0),0);hero.visible=true;onGround(playerShadow,0,0,0,1.6);R.render(scene,cam);return}

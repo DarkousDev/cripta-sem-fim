@@ -325,3 +325,35 @@ test('colisão da escalada detecta interseção de triângulo mesmo com vértice
  const fit=M.constrain(pose,edge,0,0,0,.1);
  assert.ok(fit.d<0);assert.ok(M.requiredUpper(pose,edge.high,0,fit.d)<=fit.h+.071);
 });
+
+test('minimapa: direção real, relevo monocromático e objetos disponíveis',()=>{
+ const M=require('../game/minimap.js'),t=Cave.generate(44);
+ const center=M.SIZE/2;
+ assert.equal(M.project(0,Cave.HALF),center);
+ assert.equal(M.project(-Cave.HALF,Cave.HALF),M.PAD);
+ assert.equal(M.project(Cave.HALF,Cave.HALF),M.SIZE-M.PAD);
+ for(const [face,dx,dy] of [[0,0,1],[Math.PI/2,1,0],[Math.PI,0,-1],[-Math.PI/2,-1,0]]){
+  const [x,y]=M.arrowPoints(center,center,face)[0];
+  assert.ok(Math.abs(x-center-dx*7.6)<1e-8&&Math.abs(y-center-dy*7.6)<1e-8);
+ }
+ assert.equal(M.heightColor(0,330),'rgb(0,0,0)');
+ assert.deepEqual([110,220,330].map(h=>M.heightColor(h,330)),['rgb(30,30,30)','rgb(60,60,60)','rgb(90,90,90)']);
+ const record=()=>{const calls=[],ctx={calls,createLinearGradient(...coords){calls.push(['gradient',...coords]);return {addColorStop(...a){calls.push(['stop',...a])}}}};
+  for(const method of ['scale','fillRect','strokeRect','drawImage','beginPath','moveTo','lineTo','stroke','fill','arc','closePath'])ctx[method]=(...a)=>calls.push([method,ctx.fillStyle,...a]);
+  return {ctx,getContext:()=>ctx};};
+ const canvas=record(),base=record(),map=M.create(canvas,Cave.HALF,Cave.LEVEL,()=>base);
+ const chests=[{x:10,y:12,opened:false},{x:90,y:80,opened:true}],jars=[{x:50,y:60,broken:false},{x:70,y:80,broken:true}];
+ map.draw(t,{x:0,y:0},Math.PI/2,chests,jars);
+ assert.equal(canvas.width,canvas.height);assert.equal(canvas.width,480);
+ assert.equal(canvas.ctx.calls.filter(a=>a[0]==='fillRect'&&a[1]===M.GOLD).length,1);
+ assert.equal(canvas.ctx.calls.filter(a=>a[0]==='arc'&&a[1]===M.BLUE).length,1);
+ assert.equal(base.ctx.calls.filter(a=>a[0]==='gradient').length,t.ramps.length);
+ const staticCount=base.ctx.calls.length,drawCount=canvas.ctx.calls.length;
+ chests[0].opened=true;jars[0].broken=true;map.draw(t,{x:100,y:-100},Math.PI,chests,jars);
+ assert.equal(base.ctx.calls.length,staticCount,'não redesenha terreno a cada frame');
+ const dynamic=canvas.ctx.calls.slice(drawCount);
+ assert.equal(dynamic.filter(a=>a[0]==='fillRect'&&a[1]===M.GOLD).length,0);
+ assert.equal(dynamic.filter(a=>a[0]==='arc'&&a[1]===M.BLUE).length,0);
+ map.draw(Cave.generate(45),{x:0,y:0},0,[],[]);
+ assert.ok(base.ctx.calls.length>staticCount,'refaz terreno ao iniciar outro mapa');
+});
