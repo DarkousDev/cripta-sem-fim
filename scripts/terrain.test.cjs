@@ -465,3 +465,43 @@ test('variantes do baú mantêm madeira, douram ferragens e articulam tampa sem 
  assert.ok(openBox.min.y>=closedBox.min.y-1e-5);
  assert.equal(VM.fallback(THREE,true,true).getObjectByName('Tampa articulada').rotation.x,VM.OPEN_ANGLE);
 });
+
+test('HUD limita as barras à porcentagem do máximo, mesmo com um milhão de vida',()=>{
+ const Hud=require('../game/hud.js');
+ assert.equal(Hud.percentage(100,100),100);
+ assert.equal(Hud.percentage(500000,1000000),50);
+ assert.equal(Hud.percentage(1000000,1000000),100);
+ assert.equal(Hud.percentage(1100000,1000000),100);
+ assert.equal(Hud.percentage(-5,100),0);
+ assert.equal(Hud.percentage(10,0),0);
+ assert.equal(Hud.percentage(Infinity,100),0);
+});
+test('HUD de chefes usa uma barra por boss vivo e limpa a interface ao morrer ou retornar ao menu',()=>{
+ const Hud=require('../game/hud.js');
+ function el(){
+  return {style:{},attrs:{},children:[],hidden:true,textContent:'',
+   setAttribute(name,value){this.attrs[name]=value},
+   appendChild(child){this.children.push(child);child.parent=this},
+   remove(){this.parent.children.splice(this.parent.children.indexOf(this),1)}
+  };
+ }
+ const ids=Object.fromEntries(['player-hud','boss-hud','hp','xp','hp-text','xp-text','hp-track','xp-track'].map(id=>[id,el()]));
+ const hud=Hud.create({getElementById:id=>ids[id],createElement:el});
+ const p={hp:100,max:100,xp:4,need:8},b1={boss:'BOCARRINHA',hp:1500,max:2000},b2={boss:'LINGUAZINHA',hp:3000,max:6000},normal={hp:20};
+ hud.draw(p,[normal]);assert.equal(ids['player-hud'].hidden,false);assert.equal(ids['boss-hud'].hidden,true);
+ assert.equal(ids.hp.style.width,'100%');assert.equal(ids.xp.style.width,'50%');
+ hud.draw(p,[normal,b1,b2]);assert.equal(ids['boss-hud'].hidden,false);
+ const [row1,row2]=ids['boss-hud'].children;
+ assert.equal(row1.children[0].textContent,'BOCARRINHA');assert.equal(row2.children[0].textContent,'LINGUAZINHA');
+ assert.equal(row1.children[1].children[0].style.width,'75%');assert.equal(row2.children[1].children[0].style.width,'50%');
+ p.max=1000000;p.hp=1000000;p.xp=99999;p.need=100;
+ b1.hp=500;b2.hp=0;
+ hud.draw(p,[b1,b2,normal]);
+ assert.equal(ids.hp.style.width,'100%');assert.equal(ids.xp.style.width,'100%');
+ assert.equal(ids['hp-text'].textContent,'1.000.000 / 1.000.000');
+ assert.deepEqual(ids['boss-hud'].children,[row1],'reutiliza o elemento do chefe e remove o derrotado');
+ assert.equal(row1.children[1].children[0].style.width,'25%');
+ b1.hp=0;hud.draw(p,[b1,b2]);assert.equal(ids['boss-hud'].hidden,true);assert.equal(ids['boss-hud'].children.length,0);
+ b1.hp=2000;hud.draw(p,[b1]);p.hp=0;hud.draw(p,[b1]);assert.equal(ids['boss-hud'].hidden,true);
+ hud.draw(null);assert.equal(ids['player-hud'].hidden,true);assert.equal(ids['boss-hud'].hidden,true);
+});
