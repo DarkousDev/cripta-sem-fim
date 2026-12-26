@@ -40,3 +40,64 @@ test('o bastão segue o jogador e não atravessa terreno na hora de causar dano'
  assert.equal(hits,0);assert.equal(a.x,15);assert.equal(a.height,24);
  const m=C.staffMesh(THREE);C.placeStaff(m,a,a.staffs[0]);assert.ok(Math.abs(m.position.x-25)<1e-5);
 });
+
+const projectileWeapons=[['r38',750,.55,.10,10],['adaga',420,.7,.13,12],['fogo',260,1.6,.20,18]];
+test('pistola, adaga e bola de fogo disparam extras um por vez na direção original, sem leque',()=>{
+ for(const [k,speed,cooldown,interval,damage] of projectileWeapons){
+  for(let count=1;count<=4;count++){
+   const a=.73,queue=[C.projectileBurst({k,count,angle:a,speed,at:10,cooldown,damage})],shots=[],origin={x:12,y:22};
+   assert.equal(queue[0].interval,count===1?0:interval);
+   C.releaseBursts(queue,10,origin,shots);assert.equal(shots.length,1);
+   for(let i=1;i<count;i++){
+    C.releaseBursts(queue,10+i*interval-.001,origin,shots);assert.equal(shots.length,i);
+    origin.x+=4;origin.y+=2;
+    C.releaseBursts(queue,10+i*interval,origin,shots);assert.equal(shots.length,i+1);
+    assert.equal(shots.at(-1).x,origin.x);assert.equal(shots.at(-1).y,origin.y);
+   }
+   assert.equal(queue.length,0);
+   C.releaseBursts(queue,50,origin,shots);assert.equal(shots.length,count);
+   for(const [i,s] of shots.entries()){
+    assert.ok(Math.abs(s.bornAt-(10+i*interval))<1e-7);
+    assert.equal(s.vx,Math.cos(a)*speed);assert.equal(s.vy,Math.sin(a)*speed);
+    assert.equal(s.dmg,damage);assert.equal(s.k,k);assert.equal(s.life,1.4);assert.equal(s.r,7);
+    assert.equal(s.seen.size,0);
+   }
+   if(count>1)assert.notEqual(shots[0].seen,shots[1].seen,'cada tiro pode causar dano independentemente');
+  }
+ }
+ assert.equal(C.isBurstWeapon('katana'),false);assert.equal(C.isBurstWeapon('bastao'),false);
+});
+test('recarga máxima de Ampulheta e Ferrão não acumula sequências nem elimina tiros',()=>{
+ const mult=.92**9*(1-.1*1.3**4);
+ for(const [k,speed,baseCooldown,,damage] of projectileWeapons){
+  const cooldown=baseCooldown*mult,queue=[],shots=[],origin={x:0,y:0};
+  for(let cycle=0;cycle<10;cycle++){
+   const at=cycle*cooldown,b=C.projectileBurst({k,count:4,angle:0,speed,at,cooldown,damage});
+   assert.ok(b.interval>0&&b.interval*3<cooldown);
+   queue.push(b);
+   C.releaseBursts(queue,at,origin,shots);
+   assert.equal(shots.length,cycle*4+1);
+   C.releaseBursts(queue,at+cooldown-1e-7,origin,shots);
+   assert.equal(shots.length,(cycle+1)*4);assert.equal(queue.length,0);
+  }
+  for(let i=1;i<shots.length;i++)assert.ok(shots[i].bornAt>shots[i-1].bornAt,'todos os tiros têm horários distintos');
+ }
+});
+test('tiros vencidos no mesmo frame preservam a distância e seguem o relógio da partida',()=>{
+ const cooldown=.18,queue=[C.projectileBurst({k:'r38',count:4,angle:0,speed:750,damage:10,at:0,cooldown})],shots=[],p={x:0,y:0};
+ // Relógio parado: nenhum tiro duplicado durante pausas ou menus.
+ C.releaseBursts(queue,0,p,shots);
+ for(let i=0;i<120;i++)C.releaseBursts(queue,0,p,shots);
+ assert.equal(shots.length,1);
+ // Um frame longo vence dois extras. Eles são emitidos em momentos distintos,
+ // e o movimento parcial do primeiro preserva sua posição adiantada.
+ const dt=.10;
+ C.releaseBursts(queue,dt,p,shots);assert.equal(shots.length,3);
+ for(const s of shots)s.x+=s.vx*C.projectileDelta(s,dt,dt);
+ assert.ok(shots[0].x>shots[1].x&&shots[1].x>shots[2].x);
+ assert.ok(Math.abs(shots[0].x-shots[1].x-750*.045)<1e-8);
+ assert.ok(Math.abs(shots[1].x-shots[2].x-750*.045)<1e-8);
+ assert.equal(C.projectileDelta({bornAt:dt},dt,dt),0);
+ assert.equal(C.projectileDelta({k:'katana'},dt,dt),dt);
+ C.releaseBursts(queue,.15,p,shots);assert.equal(shots.length,4);assert.equal(queue.length,0);
+});

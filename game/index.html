@@ -90,11 +90,11 @@ window.__threeReady.catch(error => {
 window.__threeReady.then(() => {
 const $=id=>document.getElementById(id),cv=$('c'),menu=$('menu'),hud=window.CaveHUD.create(document);
 const WEAPONS={
- adaga:{n:'Adaga',i:'🗡️',d:'Lança uma lâmina para frente',cd:.7,dmg:12},
- fogo:{n:'Cajado de Fogo',i:'🔥',d:'Lança uma bola de fogo que explode',cd:1.6,dmg:18},
+ adaga:{n:'Adaga',i:'🗡️',d:'Lança lâminas em sequência na mesma direção',cd:.7,dmg:12},
+ fogo:{n:'Cajado de Fogo',i:'🔥',d:'Lança bolas de fogo explosivas em sequência',cd:1.6,dmg:18},
  katana:{n:'Katana',i:'⚔️',d:'Lança um corte horizontal em meia-lua para frente',cd:1,dmg:18},
  bastao:{n:'Bastão Wukong',i:'🥢',d:'Bastão gira em torno do personagem; projéteis extras giram em sentidos alternados',cd:1.3,dmg:12},
- r38:{n:'38',i:'🔫',d:'Tiro rápido e preciso para frente',cd:.55,dmg:10}};
+ r38:{n:'38',i:'🔫',d:'Tiros rápidos em sequência na mesma direção',cd:.55,dmg:10}};
 const RINGS={
  roubo:{n:'Anel da Vida',i:'🩸',d:'Rouba 3% do dano como vida'},
  dano:{n:'Anel Lâmina',i:'🗡',d:'+10% de dano causado'},
@@ -113,7 +113,7 @@ const ITEMS={
  proj:{n:'Aljava mágica',i:'✳️',d:'+1 projétil ou golpe extra',m:3},
  area:{n:'Lente arcana',i:'⭕',d:'+18% de área (katana, bastão e fogo)',m:5},
  masterKey:{n:'Chave mestra',i:'🗝️',d:'10% de chance de abrir um baú de graça',m:window.CaveInteractions.MASTER_KEY_MAX}};
-let W,H,p,foes,shots,gems,goldDrops,chests,jars,fx,staffSpin,t,kills,spawnT,ev,horde,warn,msg,state='menu',keys={},touch=null,last=0;
+let W,H,p,foes,shots,bursts,gems,goldDrops,chests,jars,fx,staffSpin,t,kills,spawnT,ev,horde,warn,msg,state='menu',keys={},touch=null,last=0;
 const Cave=window.CaveTerrain,Combat=window.CaveCombat,Mantle=window.CaveMantle,Interactions=window.CaveInteractions,ChestVisual=window.CaveChestModel,Enemies=window.CaveEnemies;
 let terrain=Cave.generate(Date.now()>>>0),terrainView;
 const ground=(x,y)=>terrain.at(x,y);
@@ -165,7 +165,7 @@ function start(){
  if(riggedHero)riggedHero.reset();
  rebuildTerrain((Math.random()*4294967296)>>>0);terrain.navigation();
  p={x:0,y:0,hp:100,max:100,lvl:1,xp:0,need:8,gold:0,paidChests:0,chestCost:Interactions.chestPrice(0),w:{adaga:1},r:{},it:{},cd:{},inv:0,a:0,jump:0,jumpV:0,airborne:false,fallPeak:null,airY:ground(0,0)};
- foes=[];shots=[];gems=[];goldDrops=[];chests=[];jars=[];fx=[];staffSpin=null;t=kills=spawnT=ev=horde=warn=0;keys={};touch=null;yaw=Math.PI;lx=ly=face=0;cameraPose=null;moveBlend=0;
+ foes=[];shots=[];bursts=[];gems=[];goldDrops=[];chests=[];jars=[];fx=[];staffSpin=null;t=kills=spawnT=ev=horde=warn=0;keys={};touch=null;yaw=Math.PI;lx=ly=face=0;cameraPose=null;moveBlend=0;
  const random=Cave.rng(terrain.seed^0x8a923);
  function populate(count,near,place){for(let i=0;i<count;i++)for(let attempt=0;attempt<30;attempt++){const pt=terrain.scatter(random,i<near);if(place(pt.x,pt.y))break}}
  populate(55,10,addChest);Interactions.scatterFreeChests(chests,random);populate(Interactions.JAR_COUNT,Interactions.JARS_NEAR_START,addJar);
@@ -216,14 +216,19 @@ function hurt(e,base){
 }
 const near=()=>foes.filter(e=>e.hp>0&&Math.hypot(e.x-p.x,e.y-p.y)<1100).sort((a,b)=>Math.hypot(a.x-p.x,a.y-p.y)-Math.hypot(b.x-p.x,b.y-p.y)).find(e=>terrain.clearPath(p.x,p.y,e.x,e.y));
 function blast(px,py,r,dmg,c){foes.forEach(e=>{if(Math.hypot(e.x-px,e.y-py)<r+e.r&&terrain.clearPath(px,py,e.x,e.y))hurt(e,dmg)});fx.push({x:px,y:py,r,c,t:.2})}
-function attack(k,dmg){
+function attack(k,dmg,cooldown=WEAPONS[k].cd*stat.cd()){
  const extra=stat.proj(),n=1+extra,alvo=near();
  if(!alvo&&k!='bastao')return;
  const a=alvo?Math.atan2(alvo.y-p.y,alvo.x-p.x):0;
  if(k=='bastao'){if(!staffSpin)staffSpin=Combat.staffAttack({x:p.x,y:p.y,height:playerHeight()+24,angle:Math.PI/2-face,count:n,area:stat.area(),damage:dmg,duration:Math.min(.78,WEAPONS[k].cd*stat.cd()*.88)});return}
+ const v=(k=='r38'?750:k=='fogo'?260:k=='katana'?360:420)*stat.vel();
+ if(Combat.isBurstWeapon(k)){
+  bursts.push(Combat.projectileBurst({k,count:n,angle:a,speed:v,damage:dmg,at:t,cooldown}));return;
+ }
+ // Katana mantém seus cortes horizontais em arco; o bastão continua giratório.
  for(let i=0;i<n;i++){
-  const g=a+(i-(n-1)/2)*(k=='r38'?.07:k=='katana'?.5:.18),v=(k=='r38'?750:k=='fogo'?260:k=='katana'?360:420)*stat.vel();
-  shots.push({k,x:p.x,y:p.y,vx:Math.cos(g)*v,vy:Math.sin(g)*v,dmg,life:k=='katana'?.6:1.4,r:k=='katana'?Combat.katanaRadius(stat.area()):7,height:k=='katana'?playerHeight()+24:null,seen:new Set()});
+  const g=a+(i-(n-1)/2)*.5;
+  shots.push({k,x:p.x,y:p.y,vx:Math.cos(g)*v,vy:Math.sin(g)*v,dmg,life:.6,r:Combat.katanaRadius(stat.area()),height:playerHeight()+24,seen:new Set()});
  }
 }
 function enemyAtHeight(e,h){
@@ -263,7 +268,8 @@ function update(dt){
   else if(next[1]){msg=next[1]+' A CAMINHO';spawn(next[1])}
   else{msg='HORDA DE INIMIGOS A CAMINHO!';horde=t+30;for(const kind of Enemies.hordeKinds(t))spawn(undefined,kind)}
  }
- for(const k in p.w){p.cd[k]=(p.cd[k]||0)-dt;if(p.cd[k]<=0&&!(k==='bastao'&&staffSpin)){p.cd[k]=WEAPONS[k].cd*stat.cd();attack(k,WEAPONS[k].dmg*(1+.3*(p.w[k]-1)))}}
+ for(const k in p.w){p.cd[k]=(p.cd[k]||0)-dt;if(p.cd[k]<=0&&!(k==='bastao'&&staffSpin)){p.cd[k]=WEAPONS[k].cd*stat.cd();attack(k,WEAPONS[k].dmg*(1+.3*(p.w[k]-1)),p.cd[k])}}
+ Combat.releaseBursts(bursts,t,p,shots);
  for(const e of foes){
   const radius=Math.max(14,e.r),goal=terrain.route(e,p,radius),a=Math.atan2(goal.y-e.y,goal.x-e.x),d=Math.min(e.v*dt,Math.hypot(goal.x-e.x,goal.y-e.y));
   if(d>.001)e.travelFace=Math.atan2(goal.x-e.x,goal.y-e.y);
@@ -274,7 +280,8 @@ function update(dt){
  if(staffSpin&&Combat.advanceStaff(staffSpin,dt,{x:p.x,y:p.y,height:playerHeight()+24},foes,
   (e,x,y,h)=>enemyAtHeight(e,h)&&terrain.clearAtHeight(x,y,e.x,e.y,h),hurt))staffSpin=null;
  for(const s of shots){
-  const ox=s.x,oy=s.y,nx=ox+s.vx*dt,ny=oy+s.vy*dt;s.life-=dt;
+  const step=Combat.projectileDelta(s,t,dt),ox=s.x,oy=s.y,nx=ox+s.vx*step,ny=oy+s.vy*step;s.life-=step;
+  if(step<=0)continue;
   const katana=s.k==='katana';
   if(!(katana?terrain.clearAtHeight(ox,oy,nx,ny,s.height):terrain.clearPath(ox,oy,nx,ny))){
    s.life=0;if(s.k==='fogo')blast(ox,oy,48*stat.area(),s.dmg,'#ff8a3d');continue
@@ -584,7 +591,7 @@ function loop(now){const dt=Math.min(.05,(now-last)/1000);last=now;if(state=='pl
  draw(state==='play'||state==='menu'||state==='dying'||state==='over'?dt:0);requestAnimationFrame(loop)}
 const link=(u,n)=>`<a style="color:#7fd1c1" href="${u}" target="_blank" rel="noopener">${n}</a>`;
 const back=['Voltar',()=>mainMenu()];
-function mainMenu(){if(riggedHero)riggedHero.reset();state='menu';p=null;warn=0;$('warn').textContent='';$('top').hidden=true;hud.draw(null);
+function mainMenu(){if(riggedHero)riggedHero.reset();state='menu';p=null;bursts=[];warn=0;$('warn').textContent='';$('top').hidden=true;hud.draw(null);
  screen('Cripta sem Fim','Sobreviva o máximo que puder',[['Jogar',start],['Como jogar',howTo],['Créditos',credits]])}
 function howTo(){screen('Como jogar','Você só se move: as armas miram e atacam sozinhas.<br><br><b>PC:</b> WASD anda; Espaço pula ou escala uma borda próxima na direção do movimento; E abre baús ou quebra potes próximos; arraste o mouse, ou use Q, R e setas ← →, para girar a câmera. Esc pausa.<br><b>Celular:</b> lado esquerdo anda, lado direito gira.<br><br>Explore os grandes setores planos em quatro níveis. Use as rampas para subir entre os níveis ou escale bordas de até 2 m e baús fechados. Você também pode descer pelas rampas ou cair das bordas.<br><br>Colete XP. Ao subir de nível escolha armas ou anéis; itens de upgrade vêm dos baús. Baús pagos custam 30, 50, 75, 105 ouros e assim por diante. A Chave mestra pode abrir um baú gratuitamente; baús grátis nunca aumentam o preço. Elites podem derrubar baús grátis e chefes sempre derrubam. Jarros dão 20–50 de ouro ou XP.<br>Zumbis mais resistentes surgem no minuto 3 e participam das hordas. Hordas nos minutos 4 e 10. Bocarrinha no 7 e Linguazinha no 14.',[back])}
 function credits(){screen('Créditos',`<b>Ideia e design do jogo</b><br>Kevin Campos Silva<br><br><b>Programação</b><br>feita com o Claude (IA da Anthropic)<br><br><b>Modelo atual</b><br>AnimMan e corrida — arquivo Correr.fbx fornecido pelo proprietário do projeto<br><br><b>Samurai de reserva</b><br>${link('https://sketchfab.com/3d-models/low-poly-samurai-c-sucker-punch-f80709bf9e4f442e98ee1eb233c584dd','Low-Poly Samurai C (Sucker Punch)')}<br>por ${link('https://sketchfab.com/DavidA3D','DavidA3D')}<br>Licença ${link('https://creativecommons.org/licenses/by-nc/4.0/','CC BY-NC 4.0')}<br>Adaptado: pernas separadas para animação, cores e tamanho ajustados<br><br><b>Motor 3D</b><br>${link('https://threejs.org','three.js')} (licença MIT)<br>cannon-es 0.20.0 — física (MIT)<br><br><small>Versão de testes, sem fins comerciais.</small>`,[back])}
