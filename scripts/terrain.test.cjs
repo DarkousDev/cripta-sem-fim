@@ -505,3 +505,60 @@ test('HUD de chefes usa uma barra por boss vivo e limpa a interface ao morrer ou
  b1.hp=2000;hud.draw(p,[b1]);p.hp=0;hud.draw(p,[b1]);assert.equal(ids['boss-hud'].hidden,true);
  hud.draw(null);assert.equal(ids['player-hud'].hidden,true);assert.equal(ids['boss-hud'].hidden,true);
 });
+
+const Enemies=require('../game/enemies.js');
+test('zumbis só surgem no minuto 3, com presença de 30% nos spawns e 40% nas hordas',()=>{
+ assert.equal(Enemies.kindAt(179.999,false,()=>0),'skeleton');
+ assert.equal(Enemies.kindAt(180,false,()=>.29999),'zombie');
+ assert.equal(Enemies.kindAt(180,false,()=>.30),'skeleton');
+ assert.equal(Enemies.kindAt(240,true,()=>.39999),'zombie');
+ assert.equal(Enemies.kindAt(240,true,()=>.40),'skeleton');
+ for(const t of [240,600]){
+  const kinds=Enemies.hordeKinds(t);
+  assert.equal(kinds.length,30);assert.equal(kinds.filter(k=>k==='zombie').length,12);
+ }
+ assert.ok(Enemies.hordeKinds(179).every(k=>k==='skeleton'));
+ assert.equal(Enemies.create(179,{kind:'zombie'},()=>.99).kind,'skeleton');
+});
+test('zumbi tem dobro da vida, mais dano, velocidade menor e mantém o sistema de elite',()=>{
+ const skeleton=Enemies.create(180,{kind:'skeleton'},()=>.99),zombie=Enemies.create(180,{kind:'zombie'},()=>.99);
+ assert.equal(skeleton.hp,66);assert.equal(zombie.hp,132);
+ assert.equal(zombie.max,zombie.hp);assert.equal(Enemies.damage(skeleton),9);assert.equal(Enemies.damage(zombie),15);
+ assert.ok(zombie.v<skeleton.v);assert.equal(zombie.r,15);
+ const elite=Enemies.create(180,{kind:'zombie'},()=>0);
+ assert.equal(elite.elite,1);assert.equal(elite.hp,zombie.hp*2);assert.equal(Enemies.damage(elite),19.5);
+ assert.ok(Enemies.height(elite)>Enemies.height(zombie));assert.equal(Interactions.dropsChest(elite,()=>.19),true);
+ assert.deepEqual(Enemies.rewards(zombie,()=>.999),{xp:2,gold:4});
+ assert.deepEqual(Enemies.rewards(elite,()=>.999),{xp:3,gold:15});
+ for(const boss of ['BOCARRINHA','LINGUAZINHA']){
+  const e=Enemies.create(420,{boss},()=>0);assert.equal(e.kind,'boss');assert.equal(e.elite,0);
+  assert.equal(Enemies.damage(e),25);assert.equal(Interactions.dropsChest(e),true);
+  assert.equal(e.hp,boss==='BOCARRINHA'?2000:6000);
+ }
+});
+test('animação do zumbi acompanha distância real e não avança o passo quando bloqueado',()=>{
+ const z=Enemies.create(180,{kind:'zombie'},()=>.99);
+ for(let i=0;i<20;i++)Enemies.advanceGait(z,z.v*.05,.05);
+ assert.ok(z.gait>.95);assert.ok(z.gaitPhase>0);const phase=z.gaitPhase;
+ for(let i=0;i<20;i++)Enemies.advanceGait(z,0,.05);
+ assert.equal(z.gaitPhase,phase);assert.ok(z.gait<.01);
+});
+test('zumbi low-poly tem membros articulados, lotes de instâncias reaproveitados e pés próximos ao chão',()=>{
+ const Zombie=require('../game/zombie.js'),scene=new THREE.Scene(),crowd=Zombie.create(THREE,scene,330);
+ assert.equal(crowd.batches.length,10);
+ assert.ok(crowd.batches.every(b=>b.mesh.instanceColor.count===330),'cores pré-alocadas na capacidade completa');
+ const e={x:0,y:0,r:15,kind:'zombie',hit:0,gait:.9,gaitPhase:1};
+ crowd.begin();crowd.draw(e,0,0,180);crowd.finish();
+ assert.equal(crowd.count,1);assert.ok(crowd.batches.every(b=>b.mesh.count===1));
+ const a=crowd.batches.map(({mesh})=>Array.from(mesh.instanceMatrix.array.slice(0,16)));
+ assert.ok(a.flat().every(Number.isFinite));
+ const shin=[5,9].map(i=>new THREE.Vector3(0,-11.35,1).applyMatrix4(crowd.batches[i].node.matrixWorld));
+ assert.ok(Math.abs(Math.min(...shin.map(v=>v.y)))<1e-5,'pé não encostou no piso');
+ e.gaitPhase+=2;crowd.begin();crowd.draw(e,0,0,180.3);crowd.finish();
+ assert.notDeepEqual(Array.from(crowd.batches[4].mesh.instanceMatrix.array.slice(0,16)),a[4]);
+ crowd.begin();for(let i=0;i<250;i++)crowd.draw({...e,x:i,y:i*.5},0,0,181);crowd.finish();
+ assert.ok(crowd.batches.every(b=>b.mesh.count===250));
+ const tint=new THREE.Color();crowd.batches[0].mesh.getColorAt(249,tint);assert.deepEqual(tint.toArray(),[1,1,1]);
+ crowd.begin();crowd.draw({...e,elite:1},0,0,181);crowd.finish();crowd.batches[0].mesh.getColorAt(0,tint);assert.ok(tint.r>1&&tint.g<1&&tint.b<1);
+ crowd.begin();crowd.finish();assert.ok(crowd.batches.every(b=>b.mesh.count===0));
+});
