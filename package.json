@@ -9,7 +9,7 @@
     "prepare-game": "node scripts/prepare.cjs",
     "start": "npm run prepare-game && electron .",
     "build": "npm run prepare-game && electron-builder --win nsis --x64 --publish never",
-    "test": "node --test scripts/update.test.cjs scripts/terrain.test.cjs scripts/combat.test.cjs scripts/physics.test.cjs",
+    "test": "node --test scripts/update.test.cjs scripts/als.test.cjs",
     "build:dev": "node scripts/build-dev.cjs"
   },
   "devDependencies": {

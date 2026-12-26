@@ -20,36 +20,20 @@ Quem usa o launcher 1.0.0 precisa instalar o 1.1.0 uma única vez, quando aprova
 ## Ícone do aplicativo
 A imagem fornecida pelo proprietário foi convertida para `build/icon.ico` (16, 24, 32, 48, 64, 128 e 256 px) e para `game/assets/branding/icon.png`. Os dois canais usam o mesmo ícone no executável e instalador, com identidade e atalhos separados. A janela usa o PNG da versão instalada ou atualizada. A edição DEV 1.1.1 exige executar o instalador uma vez sobre o DEV anterior para trocar o ícone do executável; não é necessário desinstalar nem apagar o cache.
 
-## Assets
-```
-game/
-  index.html
-  character.js
-  terrain.js
-  combat.js
-  assets/
-    characters/shinobi/
-      character.json
-      placeholder.js
-      model.glb
-      animations/
-    enemies/
-    props/
-      chest.glb
-      jar.glb
-    textures/
-  vendor/              (gerado)
-```
-O personagem ativo é o AnimMan, fornecido pelo proprietário em Correr.fbx, convertido para GLB com o ciclo Run original e Idle provisório. Os arquivos independentes em `animations/` usam JumpWalk.fbx e os 12 FBX ALS fornecidos: impulso de caminhada/corrida conforme o pé de apoio, loops de salto/queda normal/rápida/desequilibrada e aterrissagens leves/pesadas, completas ou aditivas durante a corrida. O estado é sincronizado com velocidade vertical, altura e contato físico; a física não foi modificada. O Samurai anterior permanece como fallback se o carregamento falhar. Para trocar o personagem, ajuste `character.json`. Para adicionar animações GLB, veja [guia](game/assets/characters/shinobi/animations/README.md). Os clips separados precisam usar o mesmo rig. Os assets são incluídos automaticamente no manifesto; nomes de arquivos devem usar letras sem acento, números, "_", "-" e "." (sem espaços). Sempre teste o modelo e seus clips antes da publicação.
+## Salão de testes do ALS
 
-## Física do personagem
-`game/assets/characters/shinobi/physics.json` deriva de AnimMan_PhysicsAsset.T3D fornecido pelo proprietário, convertido por `scripts/convert-physics.py`. Mantém 21 corpos e 20 articulações exportados; a raiz cinemática sem colisão e a restrição livre da pelvis são preservadas como metadados, deixando 20 corpos dinâmicos e 19 juntas no ragdoll. Ao morrer, a simulação parte da pose e velocidade atuais, respeita limites de swing/twist e colide com as plataformas, rampas, paredões e aproximações dos baús/jarros próximos. A câmera acompanha a pelvis e a derrota aparece após breve janela de queda. O solver é local (cannon-es 0.20.0, MIT), não substitui o Chaos do Unreal exatamente; consulte [detalhes de adaptação](game/physics/README.md). A física do ragdoll é independente do controle do personagem vivo; não foi introduzido dano de queda. Ao reiniciar, o estado de física é descartado e o rig animado restaurado.
+Esta etapa isola a locomoção. A referência anterior do jogo está no commit 101df001a08034178917c9fa20115eb9873cb816 (DEV 45). Armas, itens, anéis, inimigos, baús, jarros e progressão ficam fora desta versão. A edição estável continua independente.
 
-## Caverna procedural
-O mapa é um quadrado de 3.600 × 3.600 unidades, dividido em seis grandes setores retangulares e planos, em quatro níveis (0, 110, 220 e 330 unidades). As faixas têm recortes deslocados e dimensões variadas, com rotação ortogonal por semente. Pelo menos sete rampas de largura (220–540 unidades) e comprimento variáveis conectam os setores; acessos adicionais podem aparecer. A geração verifica a conectividade completa da malha, refazendo distribuições que formem corredores isolados. As paredes exteriores encostam no piso mesmo nos níveis elevados. O jogador pode cair das bordas, com gravidade e métricas de altura/velocidade de impacto ao aterrissar (dano de queda ainda não aplicado); subir as faces verticais continua bloqueado e inimigos utilizam as rampas. Baús e jarros são posicionados em áreas seguras, longe de bordas. O personagem vivo usa colisão circular com raio de 12 unidades, próximo da largura do corpo do AnimMan (não da extensão dos membros animados). As faces de colisão são extraídas da mesma geometria que desenha as plataformas; o movimento desliza pelas faces, e a queda resolve o contato mesmo sem comando de direção, evitando que o centro do corpo atravesse a pedra. A lateral da própria rampa não bloqueia quem já está em cima dela; braços e pernas animados não ampliam o volume de colisão. A gravidade, o salto e o dano permanecem inalterados. O minimapa indica os níveis e acessos. Testes determinísticos em `scripts/terrain.test.cjs`.
+- WASD move. Clique para capturar o mouse e olhar em volta. As setas também giram a câmera. C troca o ombro e V alterna entre orientar pela câmera ou pela velocidade.
+- Ctrl alterna caminhada e corrida. Shift ativa sprint para frente. Alt agacha, dois toques rápidos rolam.
+- Espaço pula ou escala perto de uma das duas plataformas. R reinicia a posição. Esc pausa e F1 mostra os controles.
+- Para conferir as duas subidas, aproxime-se da frente das plataformas de 1 m e de 2 m, mirando a borda.
 
-## Ataques
-A katana lança meias-luas sempre no plano horizontal, na altura de lançamento; upgrades de área aumentam a geometria e o alcance de impacto. Wukong gira um bastão radial durante uma volta em torno do jogador, com dano no percurso efetivamente varrido. Cada projétil adicional acrescenta um bastão com sentido alternado e um impacto por inimigo por giro. A área aumenta o alcance, e a geometria do mapa bloqueia impactos através de rocha. Testes em `scripts/combat.test.cjs`.
+### Origem e alcance
+
+A malha AnimMan foi convertida do FBX ALS_N_Run_F fornecido para este projeto. O pacote game/assets/als.glb contém 28 sequências convertidas dos arquivos originais de Advanced Locomotion System V4, de LongmireLocomotion. As trilhas de raiz de rolamento e escalada controlam o deslocamento diretamente. Os clipes, a física e o modelo da DEV 45 não são dependências.
+
+O controlador em game/als.js trabalha em centímetros, a 120 passos por segundo. Usa MovementModelTable.Normal, NormalMovement, NormalRotation, a gravidade do projeto e os parâmetros do personagem ALS. As velocidades em pé são 175, 375 e 650 cm/s. A câmera em game/play.js usa FOV horizontal de 90 graus e deslocamentos de ALS_PlayerCameraBehavior. A integração em Three.js aproxima o comportamento dos Blueprints. O controlador cobre piso plano e plataformas retangulares. Ragdoll articulado, IK dinâmico e o restante do grafo de animação da Unreal ainda não foram portados.
 
 ## Desenvolvimento local
 Com Node.js 22: `npm install`, `npm test`, `npm start`. Para compilar no Windows: `npm run build`. Builds locais sem GITHUB_REPOSITORY ou com CRIPTA_PREVIEW=1 não consultam atualizações. Para compilar o instalador DEV separado: `npm run build:dev`. `npm run prepare-game` gera os arquivos vendor, release.json e release-assets automaticamente.
