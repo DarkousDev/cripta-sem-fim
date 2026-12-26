@@ -11,6 +11,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   windows:
+    if: github.ref == 'refs/heads/main'
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -25,9 +26,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          Copy-Item game/index.html game.html
-          Copy-Item release.json manifest.json
           $setup = Get-ChildItem dist/Cripta-sem-Fim-Setup-*.exe | Select-Object -First 1
           if (-not $setup) { throw "Instalador não encontrado" }
-          gh release create "game-$env:GITHUB_RUN_NUMBER" game.html manifest.json $setup.FullName --title "Cripta sem Fim — versão $env:GITHUB_RUN_NUMBER" --notes "Atualização do jogo. Instale o Setup apenas na primeira vez." --latest
+          $assets = @(Get-ChildItem release-assets -File | ForEach-Object { $_.FullName })
+          gh release create "game-$env:GITHUB_RUN_NUMBER" @assets $setup.FullName --title "Cripta sem Fim — versão $env:GITHUB_RUN_NUMBER" --notes "Atualizador v2: instale o Setup 1.1.0 uma vez para receber modelos, animações e arquivos de jogo separadamente. Depois, as atualizações de conteúdo são automáticas." --latest
           if ($LASTEXITCODE -ne 0) { throw "Falha ao publicar release" }

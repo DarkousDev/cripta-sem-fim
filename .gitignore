@@ -4,3 +4,6 @@ game/vendor/
 release.json
 game.html
 manifest.json
+
+release-assets/
+dist-dev/

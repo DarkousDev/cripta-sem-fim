@@ -1,0 +1,34 @@
+name: Validar e compilar DEV
+on:
+  push:
+    branches: [develop]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: cripta-dev-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  windows:
+    runs-on: windows-latest
+    env:
+      CRIPTA_PREVIEW: ${{ github.ref == 'refs/heads/develop' && github.event_name != 'pull_request' && '0' || '1' }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm install --no-audit --no-fund
+      - run: npm test
+      - run: npm run build:dev
+      - name: Disponibilizar instalador DEV para o primeiro uso
+        if: github.ref == 'refs/heads/develop' && github.event_name != 'pull_request'
+        uses: actions/upload-artifact@v4
+        with:
+          name: Cripta-sem-Fim-DEV
+          path: dist-dev/Cripta-sem-Fim-DEV-Setup-*.exe
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 30
