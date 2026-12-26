@@ -357,3 +357,32 @@ test('minimapa: direção real, relevo monocromático e objetos disponíveis',()
  map.draw(Cave.generate(45),{x:0,y:0},0,[],[]);
  assert.ok(base.ctx.calls.length>staticCount,'refaz terreno ao iniciar outro mapa');
 });
+
+const Interactions=require('../game/interactions.js');
+test('potes e baús usam um único alvo próximo, sem atravessar desníveis',()=>{
+ const t=Cave.generate(44);
+ const p={x:0,y:0,airY:t.at(0,0),hp:100};
+ const chest={x:60,y:0,opened:false},jar={x:24,y:0,broken:false};
+ assert.equal(Interactions.nearest(t,p,[chest],[jar]).object,jar);
+ jar.broken=true;assert.equal(Interactions.nearest(t,p,[chest],[jar]).object,chest);
+ chest.opened=true;assert.equal(Interactions.nearest(t,p,[chest],[jar]),null);
+ jar.broken=false;chest.opened=false;
+ p.airY+=90;assert.equal(Interactions.nearest(t,p,[chest],[jar]),null);
+ p.airY=t.at(0,0);p.mantle={};assert.equal(Interactions.nearest(t,p,[chest],[jar]),null);
+ const wall=cliff(t),low=wall.low,high=wall.high;
+ // Uma interação não pode alcançar um objeto através de uma face vertical,
+ // mesmo se os pontos de interação estiverem suficientemente próximos.
+ const terrain={at:()=>0,clearPath:()=>false};
+ assert.equal(Interactions.nearest(terrain,{x:0,y:0,airY:0,hp:100},[{x:10,y:0}],[]),null);
+ assert.ok(!t.clearPath(low.x,low.y,high.x,high.y));
+});
+test('quebrar pote concede 20–50 de ouro ou XP uma única vez',()=>{
+ const p={gold:0,xp:0};
+ for(const [roll,amount,kind] of [[0,0,'gold'],[.99,.999999,'xp']]){
+  const jar={broken:false},values=[roll,amount],result=Interactions.breakJar(p,jar,()=>values.shift());
+  assert.deepEqual(result,{kind,amount:kind==='gold'?20:50});
+  assert.equal(jar.broken,true);assert.equal(Interactions.breakJar(p,jar),null);
+ }
+ assert.equal(p.gold,20);assert.equal(p.xp,50);
+ assert.equal(Interactions.JAR_COUNT,45);assert.equal(Interactions.JARS_NEAR_START,8);assert.ok(Interactions.JAR_SPACING>=80);
+});
