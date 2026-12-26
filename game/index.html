@@ -6,13 +6,13 @@
 <style>
 *{box-sizing:border-box}body{margin:0;background:#08131a;color:#f5ead3;font:15px 'Segoe UI',sans-serif;overflow:hidden;user-select:none}
 canvas{width:100vw;height:100vh;display:block;touch-action:none}
-#guide{position:fixed;bottom:0;width:100%;text-align:center;padding:58px 24px 24px;background:linear-gradient(transparent,#030b10ce);pointer-events:none;transition:opacity .6s;font-size:14px;line-height:2.3}
-span{white-space:nowrap;margin:0 9px}kbd{font:600 12px 'Segoe UI';border:1px solid #d2c4a987;border-radius:4px;color:#ffe0a0;background:#0a1219bb;padding:3px 7px;margin-right:5px}
+#guide{display:flex;justify-content:center;align-items:center;flex-wrap:wrap;position:fixed;bottom:0;width:100%;text-align:center;padding:58px 24px 24px;background:linear-gradient(transparent,#030b10ce);pointer-events:none;transition:opacity .6s;font-size:14px;line-height:2.3}
+span{white-space:nowrap;margin:0 7px}@media(max-width:1180px){#guide{font-size:13px;padding:34px 12px 15px}span{margin:0 5px}}kbd{font:600 12px 'Segoe UI';border:1px solid #d2c4a987;border-radius:4px;color:#ffe0a0;background:#0a1219bb;padding:3px 7px;margin-right:5px}
 #panel{position:fixed;inset:0;background:#040e16ab;display:grid;place-content:center;text-align:center;backdrop-filter:blur(6px)}
 #panel[hidden]{display:none}h1{font:normal 36px Georgia;letter-spacing:3px;margin:12px}small{font-size:12px;letter-spacing:4px;color:#edc383}button{font:600 14px 'Segoe UI';margin:20px auto;border:1px solid #e1bd85;background:#162127;color:#fee6bd;padding:10px 36px;cursor:pointer}
 </style></head><body>
 <canvas id="scene"></canvas>
-<div id="guide" style="opacity:0"><span><kbd>W A S D</kbd>Mover</span><span><kbd>Clique</kbd>Girar com mouse</span><span><kbd>Shift</kbd>Sprint</span><span><kbd>Ctrl</kbd>Andar</span><span><kbd>Espaço</kbd>Pular / escalar</span><span><kbd>Alt</kbd>Agachar</span><span><kbd>2× Alt</kbd>Rolar</span><span><kbd>C</kbd>Ombro</span><span><kbd>R</kbd>Reiniciar</span><span><kbd>F1</kbd>Ajuda</span></div>
+<div id="guide" style="opacity:0"><span><kbd>W A S D</kbd>Mover</span><span><kbd>Clique</kbd>Câmera</span><span><kbd>Shift</kbd>Sprint</span><span><kbd>Ctrl</kbd>Andar</span><span><kbd>Espaço</kbd>Pular / escalar</span><span><kbd>Alt</kbd>Agachar</span><span><kbd>2× Alt</kbd>Rolar</span><span><kbd>C</kbd>Ombro</span><span><kbd>V</kbd>Orientação</span><span><kbd>R</kbd>Reiniciar</span><span><kbd>F1</kbd>Ajuda</span></div>
 <div id="panel"><small>CRIPTA SEM FIM</small><h1 id="message">Carregando o salão…</h1><button id="resume" hidden>Continuar</button></div>
 <script src="vendor/three.min.js"></script><script src="vendor/GLTFLoader.js"></script>
 <script src="als.js"></script><script src="hall.js"></script><script src="play.js"></script></body></html>
